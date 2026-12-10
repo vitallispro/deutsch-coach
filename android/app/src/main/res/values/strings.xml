@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Deutsch Coach</string>
+    <string name="title_activity_main">Deutsch Coach</string>
+    <string name="package_name">com.deutschcoach.app</string>
+    <string name="custom_url_scheme">com.deutschcoach.app</string>
+</resources>

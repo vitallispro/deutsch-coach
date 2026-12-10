@@ -1,0 +1,389 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Mic,
+  MicOff,
+  PhoneOff,
+  RefreshCw,
+  Send,
+  Volume2,
+  Sparkles,
+  LogOut,
+} from 'lucide-react';
+import type {
+  CefrLevel,
+  CoachMode,
+  Scenario,
+  TranscriptEntry,
+  UiLang,
+} from '../../shared/types.ts';
+import { buildCoachSystemInstruction, buildKickoffMessage } from '../../shared/prompts.ts';
+import { GeminiLiveCoachClient, type LiveConnectionState } from '../lib/geminiLive.ts';
+import { t } from '../lib/i18n.ts';
+
+interface LiveSessionViewProps {
+  uiLang: UiLang;
+  level: CefrLevel;
+  initialMode: CoachMode;
+  voiceName: string;
+  scenario: Scenario;
+  customTopic?: string;
+  onFinishForReview: (params: {
+    mode: CoachMode;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+  }) => void;
+  onCancel: () => void;
+}
+
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function LiveSessionView({
+  uiLang,
+  level,
+  initialMode,
+  voiceName,
+  scenario,
+  customTopic,
+  onFinishForReview,
+  onCancel,
+}: LiveSessionViewProps) {
+  const dict = t(uiLang);
+  const [mode, setMode] = useState<CoachMode>(initialMode);
+  const [connState, setConnState] = useState<LiveConnectionState>('connecting');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [coachSpeaking, setCoachSpeaking] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [textInput, setTextInput] = useState('');
+
+  const clientRef = useRef<GeminiLiveCoachClient | null>(null);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+  const startTimeRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [transcript]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const client = new GeminiLiveCoachClient({
+      onStateChange: (state, msg) => {
+        setConnState(state);
+        if (state === 'error') {
+          setErrorMsg(msg === 'NO_API_KEY' ? dict.noApiKeyError : msg || dict.statusError);
+        } else if (state === 'connected') {
+          setErrorMsg(null);
+        }
+      },
+      onCoachSpeaking: (speaking) => setCoachSpeaking(speaking),
+      onMicLevel: (lvl) => setMicLevel(lvl),
+      onTranscriptDelta: (speaker, delta) => {
+        if (!delta.trim()) return;
+        setTranscript((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.speaker === speaker && Date.now() - last.timestamp < 9000) {
+            const needsSpace =
+              !last.text.endsWith(' ') && !delta.startsWith(' ') && !/^[,.;:!?]/.test(delta);
+            return [
+              ...prev.slice(0, -1),
+              {
+                ...last,
+                text: `${last.text}${needsSpace ? ' ' : ''}${delta}`,
+                timestamp: Date.now(),
+              },
+            ];
+          }
+          return [
+            ...prev,
+            {
+              id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              speaker,
+              text: delta.trimStart(),
+              timestamp: Date.now(),
+            },
+          ];
+        });
+      },
+    });
+
+    clientRef.current = client;
+    startTimeRef.current = Date.now();
+
+    const systemInstruction = buildCoachSystemInstruction({
+      uiLang,
+      level,
+      mode: initialMode,
+      scenario,
+      customTopic,
+    });
+
+    void client
+      .connect({
+        systemInstruction,
+        voiceName,
+        uiLang,
+        startWithMic: true,
+        notificationTitle: dict.bgNotifTitle,
+        notificationText: dict.bgNotifText,
+      })
+      .then(() => {
+        const kickoff = buildKickoffMessage({
+          uiLang,
+          mode: initialMode,
+          scenario,
+          customTopic,
+        });
+        client.sendText(kickoff, false);
+      })
+      .catch(() => {
+        // handled via onStateChange('error')
+      });
+
+    return () => {
+      void client.disconnect();
+      clientRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSwitchMode = (nextMode: CoachMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    const updatedInstruction = buildCoachSystemInstruction({
+      uiLang,
+      level,
+      mode: nextMode,
+      scenario,
+      customTopic,
+    });
+    clientRef.current?.updateSystemInstruction(updatedInstruction);
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    clientRef.current?.setMicMuted(nextMuted);
+  };
+
+  const handleSendText = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = textInput.trim();
+    if (!cleaned) return;
+    setTextInput('');
+    setTranscript((prev) => [
+      ...prev,
+      { id: `u_${Date.now()}`, speaker: 'user', text: cleaned, timestamp: Date.now() },
+    ]);
+    clientRef.current?.sendText(cleaned, true);
+  };
+
+  const handleQuickPrompt = (promptText: string) => {
+    setTranscript((prev) => [
+      ...prev,
+      { id: `q_${Date.now()}`, speaker: 'user', text: promptText, timestamp: Date.now() },
+    ]);
+    clientRef.current?.sendText(promptText, true);
+  };
+
+  const handleFinish = async () => {
+    await clientRef.current?.disconnect();
+    const durationSeconds = Math.max(1, Math.floor((Date.now() - startTimeRef.current) / 1000));
+    onFinishForReview({ mode, durationSeconds, transcript });
+  };
+
+  const handleExitWithoutReview = async () => {
+    await clientRef.current?.disconnect();
+    onCancel();
+  };
+
+  const statusText =
+    connState === 'connecting'
+      ? dict.statusConnecting
+      : connState === 'connected'
+        ? dict.statusConnected
+        : connState === 'reconnecting'
+          ? dict.statusReconnecting
+          : connState === 'error'
+            ? dict.statusError
+            : dict.statusClosed;
+
+  const orbScale = coachSpeaking ? 1.06 : muted ? 1 : 1 + micLevel * 0.14;
+
+  return (
+    <div className="live-wrapper">
+      {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
+      <div className="live-header-card">
+        <div className="live-top-row">
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>
+              {scenario.icon} {scenario.title[uiLang]} · {level}
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              {voiceName} · {formatTimer(elapsed)}
+            </div>
+          </div>
+
+          <div className="status-pill">
+            <span className={`status-dot ${connState}`} />
+            {statusText}
+          </div>
+        </div>
+
+        <div className="voice-orb-area">
+          <div
+            className={`voice-orb ${coachSpeaking ? 'speaking' : ''} ${muted ? 'muted' : ''}`}
+            style={{ transform: `scale(${orbScale.toFixed(3)})` }}
+          >
+            {coachSpeaking ? <Volume2 size={34} /> : muted ? <MicOff size={32} /> : <Mic size={34} />}
+          </div>
+          <div className="voice-status-text">
+            {coachSpeaking ? dict.coachSpeaking : muted ? dict.micMuted : dict.listening}
+          </div>
+        </div>
+
+        <div className="live-mode-bar">
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>
+            {dict.switchModeLive}
+          </span>
+          <div className="lang-toggle">
+            <button
+              type="button"
+              className={mode === 'bilingual' ? 'active' : ''}
+              onClick={() => handleSwitchMode('bilingual')}
+            >
+              {dict.modeBilingual}
+            </button>
+            <button
+              type="button"
+              className={mode === 'immersion' ? 'active' : ''}
+              onClick={() => handleSwitchMode('immersion')}
+            >
+              {dict.modeImmersion}
+            </button>
+          </div>
+        </div>
+
+        <div className="quick-chips">
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => handleQuickPrompt(dict.quickSlowerPrompt)}
+          >
+            🐢 {dict.quickSlower}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => handleQuickPrompt(dict.quickExplainPrompt)}
+          >
+            💡 {dict.quickExplain}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => handleQuickPrompt(dict.quickHintPrompt)}
+          >
+            ✨ {dict.quickHint}
+          </button>
+        </div>
+      </div>
+
+      <div className="transcript-box">
+        <div className="section-label" style={{ marginBottom: 4 }}>
+          {dict.transcriptTitle}
+        </div>
+        {transcript.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13.5, margin: 'auto 0' }}>
+            {dict.transcriptEmpty}
+          </div>
+        ) : (
+          transcript.map((entry) => (
+            <div key={entry.id} className={`bubble ${entry.speaker}`}>
+              <div className="bubble-speaker">
+                {entry.speaker === 'user' ? dict.youLabel : dict.coachLabel}
+              </div>
+              {entry.text}
+            </div>
+          ))
+        )}
+        <div ref={transcriptEndRef} />
+      </div>
+
+      <form className="text-send-row" onSubmit={handleSendText}>
+        <input
+          type="text"
+          className="text-input"
+          value={textInput}
+          onChange={(e) => setTextInput(e.target.value)}
+          placeholder={dict.typePlaceholder}
+        />
+        <button type="submit" className="icon-btn" style={{ height: 42, padding: '0 14px' }}>
+          <Send size={16} />
+        </button>
+      </form>
+
+      <div className="controls-footer">
+        <button
+          type="button"
+          className={`btn-secondary ${muted ? 'muted-active' : ''}`}
+          onClick={handleToggleMute}
+        >
+          {muted ? <MicOff size={18} /> : <Mic size={18} />}
+          {muted ? dict.unmuteBtn : dict.muteBtn}
+        </button>
+
+        {(connState === 'closed' || connState === 'error') && (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void clientRef.current?.reconnectManually()}
+          >
+            <RefreshCw size={18} />
+            {dict.reconnectBtn}
+          </button>
+        )}
+
+        {transcript.length > 0 ? (
+          <button type="button" className="btn-danger" onClick={() => void handleFinish()}>
+            <Sparkles size={18} />
+            {dict.endAndReviewBtn}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-danger"
+            onClick={() => void handleExitWithoutReview()}
+          >
+            <PhoneOff size={18} />
+            {dict.endWithoutReviewBtn}
+          </button>
+        )}
+
+        {transcript.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ height: 46 }}
+            onClick={() => void handleExitWithoutReview()}
+            title={dict.endWithoutReviewBtn}
+          >
+            <LogOut size={16} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

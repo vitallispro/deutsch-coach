@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Environment variables (NEVER commit your API key)
+.env
+.env.local
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Local user data (session history)
+data/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
