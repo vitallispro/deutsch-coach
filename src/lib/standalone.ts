@@ -15,7 +15,7 @@ const LANG_STORAGE = 'deutsch_coach_ui_lang_v1';
 const VOICE_STORAGE = 'deutsch_coach_voice_v1';
 
 export const DEFAULT_LIVE_MODEL = 'gemini-4-live';
-export const DEFAULT_REVIEW_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_REVIEW_MODEL = 'gemini-3.5-flash-lite';
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform();
@@ -94,6 +94,8 @@ export function deleteLocalSession(id: string): void {
 
 export async function generateGermanReviewClientSide(params: {
   apiKey: string;
+  sessionId?: string;
+  createdAt?: string;
   uiLang: UiLang;
   level: CefrLevel;
   mode: CoachMode;
@@ -106,6 +108,8 @@ export async function generateGermanReviewClientSide(params: {
 }): Promise<{ session: SavedSession; report: SessionReviewReport }> {
   const {
     apiKey,
+    sessionId,
+    createdAt,
     uiLang,
     level,
     mode,
@@ -118,7 +122,10 @@ export async function generateGermanReviewClientSide(params: {
   } = params;
 
   const langLabel = uiLang === 'uk' ? 'українською мовою' : 'на русском языке';
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta' },
+  });
 
   const formattedTranscript = transcript
     .map((entry, idx) => `${idx + 1}. [${entry.speaker === 'user' ? 'LEARNER' : 'COACH'}]: ${entry.text}`)
@@ -146,89 +153,102 @@ ${formattedTranscript}`;
   const candidateModels = [
     DEFAULT_REVIEW_MODEL,
     'gemini-3.5-flash',
-    'gemini-flash-latest',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
   ];
+
+  // Brief pause if called immediately after closing WebSocket/foreground service on Android
+  await new Promise((r) => setTimeout(r, 350));
 
   let lastError: unknown;
   for (const candidateModel of candidateModels) {
-    try {
-      const response = await ai.models.generateContent({
-        model: candidateModel,
-        contents: prompt,
-        config: {
-          temperature: 0.25,
-          responseMimeType: 'application/json',
-          responseJsonSchema: {
-            type: Type.OBJECT,
-            properties: {
-              overallScore: { type: Type.NUMBER },
-              estimatedLevel: { type: Type.STRING },
-              summary: { type: Type.STRING },
-              strengths: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              corrections: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    whatYouSaid: { type: Type.STRING },
-                    betterGerman: { type: Type.STRING },
-                    category: { type: Type.STRING },
-                    explanation: { type: Type.STRING },
-                  },
-                  required: ['whatYouSaid', 'betterGerman', 'category', 'explanation'],
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidateModel,
+          contents: prompt,
+          config: {
+            temperature: 0.25,
+            responseMimeType: 'application/json',
+            responseJsonSchema: {
+              type: Type.OBJECT,
+              properties: {
+                overallScore: { type: Type.NUMBER },
+                estimatedLevel: { type: Type.STRING },
+                summary: { type: Type.STRING },
+                strengths: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
                 },
-              },
-              vocabulary: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    german: { type: Type.STRING },
-                    translation: { type: Type.STRING },
-                    example: { type: Type.STRING },
+                corrections: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      whatYouSaid: { type: Type.STRING },
+                      betterGerman: { type: Type.STRING },
+                      category: { type: Type.STRING },
+                      explanation: { type: Type.STRING },
+                    },
+                    required: ['whatYouSaid', 'betterGerman', 'category', 'explanation'],
                   },
-                  required: ['german', 'translation', 'example'],
                 },
+                vocabulary: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      german: { type: Type.STRING },
+                      translation: { type: Type.STRING },
+                      example: { type: Type.STRING },
+                    },
+                    required: ['german', 'translation', 'example'],
+                  },
+                },
+                nextStep: { type: Type.STRING },
               },
-              nextStep: { type: Type.STRING },
+              required: [
+                'overallScore',
+                'estimatedLevel',
+                'summary',
+                'strengths',
+                'corrections',
+                'vocabulary',
+                'nextStep',
+              ],
             },
-            required: [
-              'overallScore',
-              'estimatedLevel',
-              'summary',
-              'strengths',
-              'corrections',
-              'vocabulary',
-              'nextStep',
-            ],
           },
-        },
-      });
+        });
 
-      const text = response.text?.trim();
-      if (!text) throw new Error('Empty JSON response from Gemini.');
-      const report = JSON.parse(text) as SessionReviewReport;
-      const session: SavedSession = {
-        id: `session_${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        uiLang,
-        level,
-        mode,
-        voiceName,
-        scenarioId,
-        scenarioTitle,
-        customTopic,
-        durationSeconds,
-        transcript,
-        report,
-      };
-      saveLocalSession(session);
-      return { session, report };
-    } catch (err) {
-      lastError = err;
+        const text = response.text?.trim();
+        if (!text) throw new Error('Empty JSON response from Gemini.');
+        const report = JSON.parse(text) as SessionReviewReport;
+        const session: SavedSession = {
+          id: sessionId || `session_${Date.now()}`,
+          createdAt: createdAt || new Date().toISOString(),
+          uiLang,
+          level,
+          mode,
+          voiceName,
+          scenarioId,
+          scenarioTitle,
+          customTopic,
+          durationSeconds,
+          transcript,
+          report,
+        };
+        saveLocalSession(session);
+        return { session, report };
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt === 0 && /failed to fetch|network|load failed/i.test(msg)) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        break;
+      }
     }
   }
 

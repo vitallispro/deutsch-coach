@@ -7,20 +7,47 @@ interface ReportViewProps {
   uiLang: UiLang;
   session: SavedSession;
   onBack: () => void;
+  onAnalyze?: (session: SavedSession) => void;
 }
 
-export function ReportView({ uiLang, session, onBack }: ReportViewProps) {
+export function ReportView({ uiLang, session, onBack, onAnalyze }: ReportViewProps) {
   const dict = t(uiLang);
   const [showTranscript, setShowTranscript] = useState(false);
   const report = session.report;
 
   if (!report) {
     return (
-      <div className="card">
-        <button type="button" className="icon-btn" onClick={onBack}>
-          <ArrowLeft size={16} />
-          {dict.backToHome}
-        </button>
+      <div>
+        <div style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <button type="button" className="icon-btn" onClick={onBack}>
+            <ArrowLeft size={16} />
+            {dict.backToHome}
+          </button>
+          {onAnalyze && (
+            <button
+              type="button"
+              className="pill-btn active"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', fontSize: 13.5 }}
+              onClick={() => onAnalyze(session)}
+            >
+              <Sparkles size={15} />
+              {dict.analyzeSessionBtn}
+            </button>
+          )}
+        </div>
+        <div className="card">
+          <p className="section-label">{session.scenarioTitle} · {session.level}</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {session.transcript.map((entry) => (
+              <div key={entry.id} className={`bubble ${entry.speaker}`}>
+                <div className="bubble-speaker">
+                  {entry.speaker === 'user' ? dict.youLabel : dict.coachLabel}
+                </div>
+                {entry.text}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }

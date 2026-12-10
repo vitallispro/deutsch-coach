@@ -24,6 +24,7 @@ import {
   fetchHealth,
   fetchSessions,
   requestSessionReview,
+  saveRawSessionApi,
   type HealthResponse,
 } from './lib/api.ts';
 import {
@@ -100,27 +101,43 @@ export default function App() {
     setScreen('live');
   };
 
-  const handleFinishForReview = async (params: {
+  const buildSessionDraft = (params: {
     mode: CoachMode;
     durationSeconds: number;
     transcript: TranscriptEntry[];
-  }) => {
+  }): SavedSession => ({
+    id: `session_${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    uiLang,
+    level,
+    mode: params.mode,
+    voiceName,
+    scenarioId: selectedScenario.id,
+    scenarioTitle:
+      selectedScenario.id === 'custom' && customTopic.trim()
+        ? customTopic.trim()
+        : selectedScenario.title[uiLang],
+    customTopic: customTopic.trim() || undefined,
+    durationSeconds: params.durationSeconds,
+    transcript: params.transcript,
+  });
+
+  const handleAnalyzeExistingSession = async (target: SavedSession) => {
     setScreen('analyzing');
     setReviewError(null);
     try {
       const { session } = await requestSessionReview({
+        sessionId: target.id,
+        createdAt: target.createdAt,
         uiLang,
-        level,
-        mode: params.mode,
-        voiceName,
-        scenarioId: selectedScenario.id,
-        scenarioTitle:
-          selectedScenario.id === 'custom' && customTopic.trim()
-            ? customTopic.trim()
-            : selectedScenario.title[uiLang],
-        customTopic: customTopic.trim() || undefined,
-        durationSeconds: params.durationSeconds,
-        transcript: params.transcript,
+        level: target.level,
+        mode: target.mode,
+        voiceName: target.voiceName,
+        scenarioId: target.scenarioId,
+        scenarioTitle: target.scenarioTitle,
+        customTopic: target.customTopic,
+        durationSeconds: target.durationSeconds,
+        transcript: target.transcript,
       });
       setActiveReportSession(session);
       setSessions((prev) => [session, ...prev.filter((s) => s.id !== session.id)]);
@@ -130,9 +147,39 @@ export default function App() {
       setScreen('report');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Analysis failed';
-      setReviewError(msg === 'NO_API_KEY' ? dict.noApiKeyError : msg);
+      setReviewError(
+        msg === 'NO_API_KEY'
+          ? dict.noApiKeyError
+          : `${msg}. ${dict.savedWithoutReviewHint}`,
+      );
+      setHomeTab('history');
       setScreen('home');
     }
+  };
+
+  const handleFinishForReview = async (params: {
+    mode: CoachMode;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+  }) => {
+    const draft = buildSessionDraft(params);
+    // Save immediately BEFORE calling Gemini so the conversation is never lost
+    await saveRawSessionApi(draft);
+    setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
+    await handleAnalyzeExistingSession(draft);
+  };
+
+  const handleCancelLive = async (params?: {
+    mode: CoachMode;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+  }) => {
+    if (params && params.transcript.length > 0) {
+      const draft = buildSessionDraft(params);
+      await saveRawSessionApi(draft);
+      setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
+    }
+    setScreen('home');
   };
 
   const handleDeleteSession = async (id: string) => {
@@ -402,8 +449,8 @@ export default function App() {
                           {s.report ? ` · ${Math.round(s.report.overallScore)}/100` : ''}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        {s.report && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {s.report ? (
                           <button
                             type="button"
                             className="icon-btn"
@@ -414,6 +461,27 @@ export default function App() {
                           >
                             {dict.openReport}
                           </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => {
+                                setActiveReportSession(s);
+                                setScreen('report');
+                              }}
+                            >
+                              {dict.openTranscript}
+                            </button>
+                            <button
+                              type="button"
+                              className="pill-btn active"
+                              style={{ padding: '6px 11px', fontSize: 12.5 }}
+                              onClick={() => void handleAnalyzeExistingSession(s)}
+                            >
+                              {dict.analyzeSessionBtn}
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
@@ -441,7 +509,7 @@ export default function App() {
             scenario={selectedScenario}
             customTopic={customTopic}
             onFinishForReview={handleFinishForReview}
-            onCancel={() => setScreen('home')}
+            onCancel={(params) => void handleCancelLive(params)}
           />
         )}
 
@@ -464,6 +532,7 @@ export default function App() {
             uiLang={uiLang}
             session={activeReportSession}
             onBack={() => setScreen('home')}
+            onAnalyze={(s) => void handleAnalyzeExistingSession(s)}
           />
         )}
       </main>

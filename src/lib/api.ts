@@ -14,6 +14,7 @@ import {
   getLocalApiKey,
   isNativeAndroid,
   listLocalSessions,
+  saveLocalSession,
 } from './standalone.ts';
 
 export interface HealthResponse {
@@ -97,7 +98,27 @@ export async function requestLiveToken(): Promise<{
   return data;
 }
 
+export async function saveRawSessionApi(session: SavedSession): Promise<SavedSession> {
+  // Always persist locally immediately so transcripts are never lost even on network failure
+  saveLocalSession(session);
+  if (useStandaloneMode || isNativeAndroid()) {
+    return session;
+  }
+  try {
+    await fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(session),
+    });
+  } catch {
+    // local copy already saved
+  }
+  return session;
+}
+
 export async function requestSessionReview(payload: {
+  sessionId?: string;
+  createdAt?: string;
   uiLang: UiLang;
   level: CefrLevel;
   mode: CoachMode;
@@ -129,20 +150,32 @@ export async function requestSessionReview(payload: {
     }
     throw new Error(data.error || 'Review error');
   }
+  saveLocalSession(data.session);
   return data;
 }
 
 export async function fetchSessions(): Promise<SavedSession[]> {
+  const local = listLocalSessions();
   if (useStandaloneMode || isNativeAndroid()) {
-    return listLocalSessions();
+    return local;
   }
   try {
     const res = await fetch('/api/sessions');
-    if (!res.ok) return listLocalSessions();
+    if (!res.ok) return local;
     const data = await res.json();
-    return data.sessions;
+    const serverList = (data.sessions || []) as SavedSession[];
+    const byId = new Map<string, SavedSession>();
+    for (const s of [...serverList, ...local]) {
+      const existing = byId.get(s.id);
+      if (!existing || (!existing.report && s.report)) {
+        byId.set(s.id, s);
+      }
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
   } catch {
-    return listLocalSessions();
+    return local;
   }
 }
 

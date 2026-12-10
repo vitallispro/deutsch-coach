@@ -90,6 +90,8 @@ app.post('/api/review', async (req, res) => {
   }
 
   const {
+    sessionId,
+    createdAt,
     uiLang,
     level,
     mode,
@@ -100,6 +102,8 @@ app.post('/api/review', async (req, res) => {
     durationSeconds,
     transcript,
   } = req.body as {
+    sessionId?: string;
+    createdAt?: string;
     uiLang: UiLang;
     level: CefrLevel;
     mode: CoachMode;
@@ -129,8 +133,8 @@ app.post('/api/review', async (req, res) => {
     });
 
     const session: SavedSession = {
-      id: `session_${Date.now()}`,
-      createdAt: new Date().toISOString(),
+      id: sessionId || `session_${Date.now()}`,
+      createdAt: createdAt || new Date().toISOString(),
       uiLang: uiLang === 'ru' ? 'ru' : 'uk',
       level: level || 'A2',
       mode: mode || 'bilingual',
@@ -154,6 +158,16 @@ app.post('/api/review', async (req, res) => {
 
 app.get('/api/sessions', (_req, res) => {
   res.json({ sessions: listSessions() });
+});
+
+app.post('/api/sessions', (req, res) => {
+  const session = req.body as SavedSession;
+  if (!session?.id) {
+    res.status(400).json({ error: 'Invalid session payload' });
+    return;
+  }
+  saveSession(session);
+  res.json({ ok: true, session });
 });
 
 app.delete('/api/sessions/:id', (req, res) => {

@@ -99,6 +99,9 @@ export const UI_STRINGS = {
     historyTitle: 'Історія занять',
     historyEmpty: 'Тут зʼявляться твої завершені голосові сесії та розбори помилок.',
     openReport: 'Відкрити розбір',
+    openTranscript: 'Транскрипт',
+    analyzeSessionBtn: 'Розібрати помилки',
+    savedWithoutReviewHint: 'Розмову збережено в «Історію» — можеш відкрити її там і запустити розбір помилок повторно.',
     deleteBtn: 'Видалити',
     minutesShort: 'хв',
     // Settings modal
@@ -208,6 +211,9 @@ export const UI_STRINGS = {
     historyTitle: 'История занятий',
     historyEmpty: 'Здесь появятся твои завершённые голосовые сессии и разборы ошибок.',
     openReport: 'Открыть разбор',
+    openTranscript: 'Транскрипт',
+    analyzeSessionBtn: 'Разобрать ошибки',
+    savedWithoutReviewHint: 'Разговор сохранён в «Историю» — можешь открыть его там и запустить разбор ошибок повторно.',
     deleteBtn: 'Удалить',
     minutesShort: 'мин',
     // Settings modal

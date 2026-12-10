@@ -20,7 +20,10 @@ export async function generateGermanReview(params: {
   const { apiKey, model, uiLang, level, mode, scenarioTitle, durationSeconds, transcript } = params;
 
   const langLabel = uiLang === 'uk' ? 'українською мовою' : 'на русском языке';
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta' },
+  });
 
   const formattedTranscript = transcript
     .map((entry, idx) => `${idx + 1}. [${entry.speaker === 'user' ? 'LEARNER' : 'COACH'}]: ${entry.text}`)
@@ -48,9 +51,11 @@ ${formattedTranscript}`;
 
   const candidateModels = [
     model,
+    'gemini-3.5-flash-lite',
     'gemini-3.8-flash',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
     'gemini-3.5-flash',
-    'gemini-flash-latest',
   ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
 
   let lastError: unknown;

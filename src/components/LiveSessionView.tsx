@@ -32,7 +32,11 @@ interface LiveSessionViewProps {
     durationSeconds: number;
     transcript: TranscriptEntry[];
   }) => void;
-  onCancel: () => void;
+  onCancel: (params?: {
+    mode: CoachMode;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+  }) => void;
 }
 
 function formatTimer(seconds: number): string {
@@ -205,7 +209,12 @@ export function LiveSessionView({
 
   const handleExitWithoutReview = async () => {
     await clientRef.current?.disconnect();
-    onCancel();
+    const durationSeconds = Math.max(1, Math.floor((Date.now() - startTimeRef.current) / 1000));
+    if (transcript.length > 0) {
+      onCancel({ mode, durationSeconds, transcript });
+    } else {
+      onCancel();
+    }
   };
 
   const statusText =
