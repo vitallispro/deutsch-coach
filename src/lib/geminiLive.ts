@@ -310,7 +310,7 @@ export class GeminiLiveCoachClient {
             startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
             endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
             prefixPaddingMs: 120,
-            silenceDurationMs: 1400,
+            silenceDurationMs: 1900,
           },
         },
         inputAudioTranscription: {

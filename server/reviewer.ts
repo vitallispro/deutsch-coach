@@ -41,6 +41,7 @@ SESSION CONTEXT:
 - Duration: ${Math.max(1, Math.round(durationSeconds / 60))} min
 
 RULES:
+- overallScore MUST be an integer from 0 to 100 (percentage scale, e.g. 75, 85, 92 — NEVER use a 1–10 scale).
 - Base corrections ONLY on actual sentences spoken by [LEARNER] in the transcript.
 - If the transcript is very short or has few errors, still extract useful vocabulary and natural phrasing upgrades.
 - Category values should be concise German/local tags like: "Artikel", "Wortstellung", "Kasus", "Verb / Zeitform", "Wortschatz", "Höflichkeit".
@@ -70,7 +71,10 @@ ${formattedTranscript}`;
           responseJsonSchema: {
             type: Type.OBJECT,
             properties: {
-              overallScore: { type: Type.NUMBER },
+              overallScore: {
+                type: Type.NUMBER,
+                description: 'Integer score from 0 to 100 (percentage scale, e.g. 78, 88, 94).',
+              },
               estimatedLevel: { type: Type.STRING },
               summary: { type: Type.STRING },
               strengths: {
@@ -119,7 +123,15 @@ ${formattedTranscript}`;
 
       const text = response.text?.trim();
       if (!text) throw new Error('Empty JSON response from Gemini.');
-      return JSON.parse(text) as SessionReviewReport;
+      const parsed = JSON.parse(text) as SessionReviewReport;
+      if (typeof parsed.overallScore === 'number' && Number.isFinite(parsed.overallScore)) {
+        const normalized =
+          parsed.overallScore > 0 && parsed.overallScore <= 10
+            ? Math.round(parsed.overallScore * 10)
+            : Math.round(parsed.overallScore);
+        parsed.overallScore = Math.max(0, Math.min(100, normalized));
+      }
+      return parsed;
     } catch (err) {
       lastError = err;
       console.warn(`[review fallback] ${candidateModel} failed:`, err);

@@ -143,6 +143,7 @@ SESSION CONTEXT:
 - Duration: ${Math.max(1, Math.round(durationSeconds / 60))} min
 
 RULES:
+- overallScore MUST be an integer from 0 to 100 (percentage scale, e.g. 75, 85, 92 — NEVER use a 1–10 scale).
 - Base corrections ONLY on actual sentences spoken by [LEARNER] in the transcript.
 - Category values should be concise tags like: "Artikel", "Wortstellung", "Kasus", "Verb / Zeitform", "Wortschatz", "Höflichkeit".
 - Extract 3–6 useful German words or phrases from the dialogue (with articles for nouns).
@@ -174,7 +175,10 @@ ${formattedTranscript}`;
             responseJsonSchema: {
               type: Type.OBJECT,
               properties: {
-                overallScore: { type: Type.NUMBER },
+                overallScore: {
+                  type: Type.NUMBER,
+                  description: 'Integer score from 0 to 100 (percentage scale, e.g. 78, 88, 94).',
+                },
                 estimatedLevel: { type: Type.STRING },
                 summary: { type: Type.STRING },
                 strengths: {
@@ -224,6 +228,13 @@ ${formattedTranscript}`;
         const text = response.text?.trim();
         if (!text) throw new Error('Empty JSON response from Gemini.');
         const report = JSON.parse(text) as SessionReviewReport;
+        if (typeof report.overallScore === 'number' && Number.isFinite(report.overallScore)) {
+          const normalized =
+            report.overallScore > 0 && report.overallScore <= 10
+              ? Math.round(report.overallScore * 10)
+              : Math.round(report.overallScore);
+          report.overallScore = Math.max(0, Math.min(100, normalized));
+        }
         const session: SavedSession = {
           id: sessionId || `session_${Date.now()}`,
           createdAt: createdAt || new Date().toISOString(),
