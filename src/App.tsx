@@ -188,12 +188,12 @@ export default function App() {
   };
 
   const handlePracticeVocabByVoice = (words: PersonalVocabEntry[]) => {
-    const listStr = words.map((w) => w.german).join(', ');
+    const listStr = words.map((w) => w.german).join('; ');
     setScenarioId('custom');
     setCustomTopic(
       uiLang === 'uk'
-        ? `Тренування моїх слів у живих реченнях: ${listStr}. Проси мене складати речення з цими словами і мʼяко виправляй.`
-        : `Тренировка моих слов в живых предложениях: ${listStr}. Проси меня составлять предложения с этими словами и мягко исправляй.`,
+        ? `Тренування моїх слів і фраз у живій розмові: ${listStr}. Проси мене складати речення або повторювати ці фрази в контексті, не поспішай і мʼяко виправляй.`
+        : `Тренировка моих слов и фраз в живом разговоре: ${listStr}. Проси меня составлять предложения или повторять эти фразы в контексте, не торопись и мягко исправляй.`,
     );
     if (health && !health.hasApiKey) {
       setShowSettings(true);
@@ -508,6 +508,7 @@ export default function App() {
             voiceName={voiceName}
             scenario={selectedScenario}
             customTopic={customTopic}
+            onVocabSaved={setVocabEntries}
             onFinishForReview={handleFinishForReview}
             onCancel={(params) => void handleCancelLive(params)}
           />

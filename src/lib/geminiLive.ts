@@ -1,6 +1,12 @@
 import {
+  Behavior,
+  EndSensitivity,
+  FunctionResponseScheduling,
   GoogleGenAI,
   Modality,
+  StartSensitivity,
+  Type,
+  type FunctionDeclaration,
   type LiveServerMessage,
   type Session,
 } from '@google/genai';
@@ -21,11 +27,19 @@ export type LiveConnectionState =
   | 'error'
   | 'closed';
 
+export interface SaveVocabCardPayload {
+  german: string;
+  translation: string;
+  example?: string;
+  kind: 'word' | 'phrase';
+}
+
 export interface LiveSessionCallbacks {
   onStateChange: (state: LiveConnectionState, message?: string) => void;
   onTranscriptDelta: (speaker: 'user' | 'coach', text: string) => void;
   onCoachSpeaking: (speaking: boolean) => void;
   onMicLevel: (level: number) => void;
+  onSaveVocabCard?: (card: SaveVocabCardPayload) => { saved: boolean; alreadyExisted?: boolean } | void;
 }
 
 export interface ConnectOptions {
@@ -46,6 +60,41 @@ interface InternalTurn {
 
 const MAX_AUTO_RECONNECT_ATTEMPTS = 3;
 const MAX_FALLBACK_TURNS = 26;
+const ECHO_BARGE_IN_RMS_THRESHOLD = 0.045;
+const ECHO_TAIL_GUARD_MS = 250;
+const BARGE_IN_HOLD_MS = 1500;
+
+const SAVE_VOCAB_CARD_TOOL: FunctionDeclaration = {
+  name: 'save_vocab_card',
+  description:
+    'Save a German word or a complete German phrase/sentence to the learner personal flashcards/study list whenever the learner asks to remember, save, or add it.',
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      german: {
+        type: Type.STRING,
+        description:
+          'Clean, grammatically correct German word (with article if noun, e.g. "das Viertel") or full German phrase/sentence (e.g. "Wie lange wirst du noch hier sein?").',
+      },
+      translation: {
+        type: Type.STRING,
+        description:
+          'Natural translation into the learner native language (Ukrainian or Russian).',
+      },
+      example: {
+        type: Type.STRING,
+        description:
+          'Optional short German example sentence if saving a single word; leave empty if the saved item is already a full sentence.',
+      },
+      kind: {
+        type: Type.STRING,
+        description: 'Use "phrase" for a multi-word sentence/expression, or "word" for a single vocabulary word.',
+      },
+    },
+    required: ['german', 'translation', 'kind'],
+  },
+};
 
 function isExpiredSessionError(code?: number, reason?: string): boolean {
   if (code === 1008) return true;
@@ -72,6 +121,8 @@ export class GeminiLiveCoachClient {
   private goAwayTimer: number | null = null;
   private reconnectTimer: number | null = null;
   private isCoachSpeakingNow = false;
+  private coachStoppedAt = 0;
+  private bargeInUntil = 0;
 
   private transcriptHistory: InternalTurn[] = [];
   private lastConnectMode: 'initial' | 'resume' | 'fresh_fallback' = 'initial';
@@ -101,7 +152,11 @@ export class GeminiLiveCoachClient {
     try {
       if (!this.player) {
         this.player = new PcmPlayer((speaking) => {
+          const wasSpeaking = this.isCoachSpeakingNow;
           this.isCoachSpeakingNow = speaking;
+          if (wasSpeaking && !speaking) {
+            this.coachStoppedAt = Date.now();
+          }
           this.callbacks.onCoachSpeaking(speaking);
           if (!speaking && this.goAwayPending && !this.reconnecting && !this.manualDisconnect) {
             void this.performSeamlessReconnect(false);
@@ -244,6 +299,20 @@ export class GeminiLiveCoachClient {
         systemInstruction: {
           parts: [{ text: systemText }],
         },
+        tools: [
+          {
+            functionDeclarations: [SAVE_VOCAB_CARD_TOOL],
+          },
+        ],
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            disabled: false,
+            startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
+            endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
+            prefixPaddingMs: 120,
+            silenceDurationMs: 1400,
+          },
+        },
         inputAudioTranscription: {
           languageCodes: ['de-DE', nativeCode],
         },
@@ -358,6 +427,65 @@ export class GeminiLiveCoachClient {
       }
     }
 
+    if (msg.toolCall?.functionCalls?.length) {
+      const responses = msg.toolCall.functionCalls.map((call) => {
+        if (call.name === 'save_vocab_card') {
+          const args = (call.args ?? {}) as Record<string, unknown>;
+          const german = typeof args.german === 'string' ? args.german.trim() : '';
+          const translation = typeof args.translation === 'string' ? args.translation.trim() : '';
+          const example = typeof args.example === 'string' ? args.example.trim() : '';
+          const rawKind = typeof args.kind === 'string' ? args.kind.toLowerCase() : '';
+          const kind: 'word' | 'phrase' =
+            rawKind === 'phrase' || german.split(/\s+/).length >= 4 || /[.?!]$/.test(german)
+              ? 'phrase'
+              : 'word';
+
+          if (!german) {
+            return {
+              id: call.id,
+              name: call.name,
+              response: { saved: false, error: 'Missing german text' },
+              scheduling: FunctionResponseScheduling.WHEN_IDLE,
+            };
+          }
+
+          const result = this.callbacks.onSaveVocabCard?.({
+            german,
+            translation,
+            example,
+            kind,
+          });
+
+          return {
+            id: call.id,
+            name: call.name,
+            response: {
+              saved: result?.saved ?? true,
+              alreadyExisted: result?.alreadyExisted ?? false,
+              german,
+              kind,
+            },
+            scheduling: FunctionResponseScheduling.WHEN_IDLE,
+          };
+        }
+
+        return {
+          id: call.id,
+          name: call.name,
+          response: { error: `Unknown function: ${call.name}` },
+          scheduling: FunctionResponseScheduling.WHEN_IDLE,
+        };
+      });
+
+      if (this.session && responses.length > 0) {
+        try {
+          this.session.sendToolResponse({ functionResponses: responses });
+        } catch (err) {
+          console.warn('[Gemini Live] sendToolResponse error:', err);
+        }
+      }
+    }
+
     const content = msg.serverContent;
     if (!content) return;
 
@@ -448,6 +576,20 @@ export class GeminiLiveCoachClient {
     }
     this.mic = new MicRecorder();
     await this.mic.start((base64Pcm, rms) => {
+      const now = Date.now();
+      const inEchoWindow =
+        this.isCoachSpeakingNow || now - this.coachStoppedAt < ECHO_TAIL_GUARD_MS;
+
+      if (inEchoWindow) {
+        if (rms >= ECHO_BARGE_IN_RMS_THRESHOLD) {
+          this.bargeInUntil = now + BARGE_IN_HOLD_MS;
+        }
+        if (now >= this.bargeInUntil) {
+          this.callbacks.onMicLevel(0);
+          return;
+        }
+      }
+
       this.callbacks.onMicLevel(Math.min(1, rms * 6));
       if (this.session && this.setupCompleted && !this.reconnecting) {
         this.session.sendRealtimeInput({

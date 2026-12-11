@@ -4,6 +4,7 @@ interface BackgroundAudioPluginInterface {
   start(options: { title: string; text: string }): Promise<{ granted?: boolean }>;
   stop(): Promise<void>;
   ensureMicPermission(): Promise<{ granted: boolean }>;
+  speak(options: { text: string; lang?: string; rate?: number }): Promise<{ spoken: boolean }>;
 }
 
 const BackgroundAudio = registerPlugin<BackgroundAudioPluginInterface>('BackgroundAudio');
@@ -16,6 +17,21 @@ export async function ensureNativeMicPermission(): Promise<void> {
     await BackgroundAudio.ensureMicPermission();
   } catch (err) {
     console.warn('[BackgroundAudio] ensureMicPermission failed:', err);
+  }
+}
+
+export async function speakNativeText(
+  text: string,
+  lang = 'de-DE',
+  rate = 0.92,
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    const res = await BackgroundAudio.speak({ text, lang, rate });
+    return Boolean(res?.spoken);
+  } catch (err) {
+    console.warn('[BackgroundAudio] speak failed:', err);
+    return false;
   }
 }
 

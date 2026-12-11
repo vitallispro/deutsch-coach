@@ -19,6 +19,7 @@ import type {
 import { buildCoachSystemInstruction, buildKickoffMessage } from '../../shared/prompts.ts';
 import { GeminiLiveCoachClient, type LiveConnectionState } from '../lib/geminiLive.ts';
 import { t } from '../lib/i18n.ts';
+import { saveVocabCardFromLive, type PersonalVocabEntry } from '../lib/vocabStore.ts';
 
 interface LiveSessionViewProps {
   uiLang: UiLang;
@@ -27,6 +28,7 @@ interface LiveSessionViewProps {
   voiceName: string;
   scenario: Scenario;
   customTopic?: string;
+  onVocabSaved?: (next: PersonalVocabEntry[]) => void;
   onFinishForReview: (params: {
     mode: CoachMode;
     durationSeconds: number;
@@ -52,6 +54,7 @@ export function LiveSessionView({
   voiceName,
   scenario,
   customTopic,
+  onVocabSaved,
   onFinishForReview,
   onCancel,
 }: LiveSessionViewProps) {
@@ -59,6 +62,7 @@ export function LiveSessionView({
   const [mode, setMode] = useState<CoachMode>(initialMode);
   const [connState, setConnState] = useState<LiveConnectionState>('connecting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
   const [coachSpeaking, setCoachSpeaking] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -69,6 +73,7 @@ export function LiveSessionView({
   const clientRef = useRef<GeminiLiveCoachClient | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const startTimeRef = useRef<number>(Date.now());
+  const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -93,6 +98,29 @@ export function LiveSessionView({
       },
       onCoachSpeaking: (speaking) => setCoachSpeaking(speaking),
       onMicLevel: (lvl) => setMicLevel(lvl),
+      onSaveVocabCard: (card) => {
+        const sourceScenario =
+          scenario.id === 'custom' && customTopic?.trim()
+            ? customTopic.trim()
+            : scenario.title[uiLang];
+        const { entries, alreadyExisted } = saveVocabCardFromLive({
+          german: card.german,
+          translation: card.translation,
+          example: card.example,
+          kind: card.kind,
+          sourceScenario,
+        });
+        onVocabSaved?.(entries);
+        setSavedToast(`${dict.savedCardToast}: «${card.german}»`);
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        toastTimerRef.current = window.setTimeout(() => {
+          setSavedToast(null);
+          toastTimerRef.current = null;
+        }, 4500);
+        return { saved: true, alreadyExisted };
+      },
       onTranscriptDelta: (speaker, delta) => {
         if (!delta.trim()) return;
         setTranscript((prev) => {
@@ -156,6 +184,10 @@ export function LiveSessionView({
       });
 
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       void client.disconnect();
       clientRef.current = null;
     };
@@ -233,6 +265,21 @@ export function LiveSessionView({
   return (
     <div className="live-wrapper">
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+      {savedToast && (
+        <div
+          style={{
+            background: 'var(--accent-soft)',
+            color: 'var(--accent)',
+            border: '1px solid var(--accent)',
+            borderRadius: 12,
+            padding: '9px 13px',
+            fontSize: 13.5,
+            fontWeight: 600,
+          }}
+        >
+          ✓ {savedToast}
+        </div>
+      )}
 
       <div className="live-header-card">
         <div className="live-top-row">
@@ -306,6 +353,13 @@ export function LiveSessionView({
             onClick={() => handleQuickPrompt(dict.quickHintPrompt)}
           >
             ✨ {dict.quickHint}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => handleQuickPrompt(dict.quickSavePhrasePrompt)}
+          >
+            📌 {dict.quickSavePhrase}
           </button>
         </div>
       </div>

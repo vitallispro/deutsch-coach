@@ -13,9 +13,11 @@ import { t } from '../lib/i18n.ts';
 import {
   addManualVocab,
   deleteVocabEntry,
+  inferVocabKind,
   speakGermanText,
   toggleVocabMastered,
   type PersonalVocabEntry,
+  type VocabKind,
 } from '../lib/vocabStore.ts';
 
 interface VocabBookViewProps {
@@ -26,6 +28,7 @@ interface VocabBookViewProps {
 }
 
 type VocabFilter = 'all' | 'learning' | 'mastered';
+type VocabKindFilter = 'all' | VocabKind;
 
 export function VocabBookView({
   uiLang,
@@ -35,6 +38,7 @@ export function VocabBookView({
 }: VocabBookViewProps) {
   const dict = t(uiLang);
   const [filter, setFilter] = useState<VocabFilter>('all');
+  const [kindFilter, setKindFilter] = useState<VocabKindFilter>('all');
   const [query, setQuery] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [newGerman, setNewGerman] = useState('');
@@ -43,12 +47,17 @@ export function VocabBookView({
 
   const learningCount = useMemo(() => entries.filter((e) => !e.mastered).length, [entries]);
   const masteredCount = entries.length - learningCount;
+  const phrasesCount = useMemo(
+    () => entries.filter((e) => inferVocabKind(e) === 'phrase').length,
+    [entries],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return entries.filter((e) => {
       if (filter === 'learning' && e.mastered) return false;
       if (filter === 'mastered' && !e.mastered) return false;
+      if (kindFilter !== 'all' && inferVocabKind(e) !== kindFilter) return false;
       if (!q) return true;
       return (
         e.german.toLowerCase().includes(q) ||
@@ -56,7 +65,7 @@ export function VocabBookView({
         e.example.toLowerCase().includes(q)
       );
     });
-  }, [entries, filter, query]);
+  }, [entries, filter, kindFilter, query]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,8 +83,9 @@ export function VocabBookView({
   };
 
   const handleVoicePractice = () => {
-    const pool = entries.filter((e) => !e.mastered);
-    const chosen = (pool.length > 0 ? pool : entries).slice(0, 8);
+    const base = kindFilter === 'all' ? entries : entries.filter((e) => inferVocabKind(e) === kindFilter);
+    const pool = base.filter((e) => !e.mastered);
+    const chosen = (pool.length > 0 ? pool : base).slice(0, 8);
     if (chosen.length === 0) return;
     onPracticeWordsByVoice(chosen);
   };
@@ -223,6 +233,32 @@ export function VocabBookView({
               {dict.vocabMastered}
             </button>
           </div>
+
+          {phrasesCount > 0 && (
+            <div className="lang-toggle">
+              <button
+                type="button"
+                className={kindFilter === 'all' ? 'active' : ''}
+                onClick={() => setKindFilter('all')}
+              >
+                {dict.vocabFilterAll}
+              </button>
+              <button
+                type="button"
+                className={kindFilter === 'word' ? 'active' : ''}
+                onClick={() => setKindFilter('word')}
+              >
+                {dict.vocabFilterWords}
+              </button>
+              <button
+                type="button"
+                className={kindFilter === 'phrase' ? 'active' : ''}
+                onClick={() => setKindFilter('phrase')}
+              >
+                {dict.vocabFilterPhrases} ({phrasesCount})
+              </button>
+            </div>
+          )}
         </div>
 
         {filtered.length === 0 ? (
@@ -252,7 +288,25 @@ export function VocabBookView({
                       gap: 8,
                     }}
                   >
-                    <div className="vocab-de">{entry.german}</div>
+                    <div>
+                      {inferVocabKind(entry) === 'phrase' && (
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: 'var(--accent-soft)',
+                            color: 'var(--accent)',
+                            marginBottom: 4,
+                          }}
+                        >
+                          {dict.vocabTypePhrase}
+                        </span>
+                      )}
+                      <div className="vocab-de">{entry.german}</div>
+                    </div>
                     <button
                       type="button"
                       className="icon-btn"
