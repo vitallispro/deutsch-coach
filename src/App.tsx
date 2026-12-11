@@ -3,6 +3,7 @@ import {
   BookOpen,
   History,
   Mic,
+  Play,
   Settings,
   Sparkles,
   Trash2,
@@ -64,6 +65,7 @@ export default function App() {
   const [sessions, setSessions] = useState<SavedSession[]>([]);
   const [vocabEntries, setVocabEntries] = useState<PersonalVocabEntry[]>(listPersonalVocab());
   const [activeReportSession, setActiveReportSession] = useState<SavedSession | null>(null);
+  const [resumeSession, setResumeSession] = useState<SavedSession | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
@@ -94,10 +96,26 @@ export default function App() {
 
   const handleStartLive = () => {
     setReviewError(null);
+    setResumeSession(null);
     if (health && !health.hasApiKey) {
       setShowSettings(true);
       return;
     }
+    setScreen('live');
+  };
+
+  const handleContinueSavedSession = (target: SavedSession) => {
+    setReviewError(null);
+    if (health && !health.hasApiKey) {
+      setShowSettings(true);
+      return;
+    }
+    setMode(target.mode);
+    setLevel(target.level);
+    if (target.voiceName) setVoiceName(target.voiceName);
+    setScenarioId(target.scenarioId);
+    setCustomTopic(target.customTopic || '');
+    setResumeSession(target);
     setScreen('live');
   };
 
@@ -106,8 +124,8 @@ export default function App() {
     durationSeconds: number;
     transcript: TranscriptEntry[];
   }): SavedSession => ({
-    id: `session_${Date.now()}`,
-    createdAt: new Date().toISOString(),
+    id: resumeSession?.id || `session_${Date.now()}`,
+    createdAt: resumeSession?.createdAt || new Date().toISOString(),
     uiLang,
     level,
     mode: params.mode,
@@ -163,6 +181,7 @@ export default function App() {
     transcript: TranscriptEntry[];
   }) => {
     const draft = buildSessionDraft(params);
+    setResumeSession(null);
     // Save immediately BEFORE calling Gemini so the conversation is never lost
     await saveRawSessionApi(draft);
     setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
@@ -179,6 +198,7 @@ export default function App() {
       await saveRawSessionApi(draft);
       setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
     }
+    setResumeSession(null);
     setScreen('home');
   };
 
@@ -189,6 +209,7 @@ export default function App() {
 
   const handlePracticeVocabByVoice = (words: PersonalVocabEntry[]) => {
     const listStr = words.map((w) => w.german).join('; ');
+    setResumeSession(null);
     setScenarioId('custom');
     setCustomTopic(
       uiLang === 'uk'
@@ -204,6 +225,7 @@ export default function App() {
 
   const handlePracticeArticlesByVoice = (nouns: ArticleNoun[]) => {
     const listStr = nouns.map((n) => `${n.article} ${n.noun}`).join(', ');
+    setResumeSession(null);
     setScenarioId('custom');
     setCustomTopic(
       uiLang === 'uk'
@@ -450,6 +472,15 @@ export default function App() {
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ color: 'var(--accent)', fontWeight: 600 }}
+                          onClick={() => handleContinueSavedSession(s)}
+                        >
+                          <Play size={14} />
+                          {dict.continueSessionBtn}
+                        </button>
                         {s.report ? (
                           <button
                             type="button"
@@ -508,6 +539,8 @@ export default function App() {
             voiceName={voiceName}
             scenario={selectedScenario}
             customTopic={customTopic}
+            initialTranscript={resumeSession?.transcript}
+            initialElapsedSeconds={resumeSession?.durationSeconds || 0}
             onVocabSaved={setVocabEntries}
             onFinishForReview={handleFinishForReview}
             onCancel={(params) => void handleCancelLive(params)}

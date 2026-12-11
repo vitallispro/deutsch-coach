@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Mic,
   MicOff,
+  Pause,
+  Play,
   PhoneOff,
   RefreshCw,
+  Repeat,
   Send,
   Volume2,
   Sparkles,
@@ -28,6 +31,8 @@ interface LiveSessionViewProps {
   voiceName: string;
   scenario: Scenario;
   customTopic?: string;
+  initialTranscript?: TranscriptEntry[];
+  initialElapsedSeconds?: number;
   onVocabSaved?: (next: PersonalVocabEntry[]) => void;
   onFinishForReview: (params: {
     mode: CoachMode;
@@ -54,25 +59,29 @@ export function LiveSessionView({
   voiceName,
   scenario,
   customTopic,
+  initialTranscript,
+  initialElapsedSeconds = 0,
   onVocabSaved,
   onFinishForReview,
   onCancel,
 }: LiveSessionViewProps) {
   const dict = t(uiLang);
   const [mode, setMode] = useState<CoachMode>(initialMode);
+  const [echoDrill, setEchoDrill] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [connState, setConnState] = useState<LiveConnectionState>('connecting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [coachSpeaking, setCoachSpeaking] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [muted, setMuted] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [elapsed, setElapsed] = useState(initialElapsedSeconds);
+  const [transcript, setTranscript] = useState<TranscriptEntry[]>(initialTranscript ?? []);
   const [textInput, setTextInput] = useState('');
 
   const clientRef = useRef<GeminiLiveCoachClient | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
-  const startTimeRef = useRef<number>(Date.now());
+  const elapsedRef = useRef<number>(initialElapsedSeconds);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -80,11 +89,13 @@ export function LiveSessionView({
   }, [transcript]);
 
   useEffect(() => {
+    if (paused) return;
     const interval = window.setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
+      elapsedRef.current += 1;
+      setElapsed(elapsedRef.current);
     }, 1000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [paused]);
 
   useEffect(() => {
     const client = new GeminiLiveCoachClient({
@@ -151,7 +162,6 @@ export function LiveSessionView({
     });
 
     clientRef.current = client;
-    startTimeRef.current = Date.now();
 
     const systemInstruction = buildCoachSystemInstruction({
       uiLang,
@@ -159,7 +169,10 @@ export function LiveSessionView({
       mode: initialMode,
       scenario,
       customTopic,
+      echoDrill: false,
     });
+
+    const isContinuingFromHistory = Boolean(initialTranscript && initialTranscript.length > 0);
 
     void client
       .connect({
@@ -169,15 +182,28 @@ export function LiveSessionView({
         startWithMic: true,
         notificationTitle: dict.bgNotifTitle,
         notificationText: dict.bgNotifText,
+        initialTranscript: initialTranscript?.map((e) => ({
+          speaker: e.speaker,
+          text: e.text,
+        })),
       })
       .then(() => {
-        const kickoff = buildKickoffMessage({
-          uiLang,
-          mode: initialMode,
-          scenario,
-          customTopic,
-        });
-        client.sendText(kickoff, false);
+        if (isContinuingFromHistory) {
+          client.sendText(
+            uiLang === 'uk'
+              ? 'Ми щойно повернулися до нашої попередньої сесії. Коротко (1 речення) привітай мене і нагадай, на чому ми зупинилися, щоб продовжити.'
+              : 'Мы только что вернулись к нашей предыдущей сессии. Коротко (1 предложение) поприветствуй меня и напомни, на чём мы остановились, чтобы продолжить.',
+            false,
+          );
+        } else {
+          const kickoff = buildKickoffMessage({
+            uiLang,
+            mode: initialMode,
+            scenario,
+            customTopic,
+          });
+          client.sendText(kickoff, false);
+        }
       })
       .catch(() => {
         // handled via onStateChange('error')
@@ -194,20 +220,54 @@ export function LiveSessionView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleSwitchMode = (nextMode: CoachMode) => {
-    if (nextMode === mode) return;
-    setMode(nextMode);
+  const pushInstructionUpdate = (nextMode: CoachMode, nextEchoDrill: boolean) => {
     const updatedInstruction = buildCoachSystemInstruction({
       uiLang,
       level,
       mode: nextMode,
       scenario,
       customTopic,
+      echoDrill: nextEchoDrill,
     });
     clientRef.current?.updateSystemInstruction(updatedInstruction);
   };
 
+  const handleSwitchMode = (nextMode: CoachMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    pushInstructionUpdate(nextMode, echoDrill);
+  };
+
+  const handleToggleEchoDrill = () => {
+    const nextEcho = !echoDrill;
+    setEchoDrill(nextEcho);
+    pushInstructionUpdate(mode, nextEcho);
+  };
+
+  const handleTogglePause = async () => {
+    if (!paused) {
+      setPaused(true);
+      setCoachSpeaking(false);
+      await clientRef.current?.pause();
+    } else {
+      setPaused(false);
+      setMuted(false);
+      try {
+        await clientRef.current?.resume(true);
+        clientRef.current?.sendText(
+          uiLang === 'uk'
+            ? 'Я повернувся з паузи. Продовжуємо з того самого місця, на якому зупинилися.'
+            : 'Я вернулся с паузы. Продолжаем с того же места, на котором остановились.',
+          false,
+        );
+      } catch {
+        // error handled by client callback
+      }
+    }
+  };
+
   const handleToggleMute = () => {
+    if (paused) return;
     const nextMuted = !muted;
     setMuted(nextMuted);
     clientRef.current?.setMicMuted(nextMuted);
@@ -235,13 +295,13 @@ export function LiveSessionView({
 
   const handleFinish = async () => {
     await clientRef.current?.disconnect();
-    const durationSeconds = Math.max(1, Math.floor((Date.now() - startTimeRef.current) / 1000));
+    const durationSeconds = Math.max(1, elapsedRef.current);
     onFinishForReview({ mode, durationSeconds, transcript });
   };
 
   const handleExitWithoutReview = async () => {
     await clientRef.current?.disconnect();
-    const durationSeconds = Math.max(1, Math.floor((Date.now() - startTimeRef.current) / 1000));
+    const durationSeconds = Math.max(1, elapsedRef.current);
     if (transcript.length > 0) {
       onCancel({ mode, durationSeconds, transcript });
     } else {
@@ -256,11 +316,13 @@ export function LiveSessionView({
         ? dict.statusConnected
         : connState === 'reconnecting'
           ? dict.statusReconnecting
-          : connState === 'error'
-            ? dict.statusError
-            : dict.statusClosed;
+          : connState === 'paused'
+            ? dict.statusPaused
+            : connState === 'error'
+              ? dict.statusError
+              : dict.statusClosed;
 
-  const orbScale = coachSpeaking ? 1.06 : muted ? 1 : 1 + micLevel * 0.14;
+  const orbScale = paused || muted ? 1 : coachSpeaking ? 1.06 : 1 + micLevel * 0.14;
 
   return (
     <div className="live-wrapper">
@@ -300,42 +362,115 @@ export function LiveSessionView({
 
         <div className="voice-orb-area">
           <div
-            className={`voice-orb ${coachSpeaking ? 'speaking' : ''} ${muted ? 'muted' : ''}`}
+            className={`voice-orb ${coachSpeaking ? 'speaking' : ''} ${muted || paused ? 'muted' : ''}`}
             style={{ transform: `scale(${orbScale.toFixed(3)})` }}
           >
-            {coachSpeaking ? <Volume2 size={34} /> : muted ? <MicOff size={32} /> : <Mic size={34} />}
+            {paused ? (
+              <Pause size={32} />
+            ) : coachSpeaking ? (
+              <Volume2 size={34} />
+            ) : muted ? (
+              <MicOff size={32} />
+            ) : (
+              <Mic size={34} />
+            )}
           </div>
           <div className="voice-status-text">
-            {coachSpeaking ? dict.coachSpeaking : muted ? dict.micMuted : dict.listening}
+            {paused
+              ? dict.pausedOrbText
+              : coachSpeaking
+                ? dict.coachSpeaking
+                : muted
+                  ? dict.micMuted
+                  : dict.listening}
           </div>
         </div>
 
-        <div className="live-mode-bar">
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>
-            {dict.switchModeLive}
-          </span>
-          <div className="lang-toggle">
-            <button
-              type="button"
-              className={mode === 'bilingual' ? 'active' : ''}
-              onClick={() => handleSwitchMode('bilingual')}
-            >
-              {dict.modeBilingual}
-            </button>
-            <button
-              type="button"
-              className={mode === 'immersion' ? 'active' : ''}
-              onClick={() => handleSwitchMode('immersion')}
-            >
-              {dict.modeImmersion}
-            </button>
+        <div className="live-mode-bar" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-muted)' }}>
+              {dict.switchModeLive}
+            </span>
+            <div className="lang-toggle">
+              <button
+                type="button"
+                className={mode === 'bilingual' ? 'active' : ''}
+                onClick={() => handleSwitchMode('bilingual')}
+              >
+                {dict.modeBilingual}
+              </button>
+              <button
+                type="button"
+                className={mode === 'immersion' ? 'active' : ''}
+                onClick={() => handleSwitchMode('immersion')}
+              >
+                {dict.modeImmersion}
+              </button>
+            </div>
           </div>
+
+          <button
+            type="button"
+            className={`pill-btn ${echoDrill ? 'active' : ''}`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 11px',
+              fontSize: 12.5,
+            }}
+            onClick={handleToggleEchoDrill}
+            title={dict.echoDrillHint}
+          >
+            <Repeat size={14} />
+            {dict.echoDrillLabel}
+          </button>
         </div>
+
+        {echoDrill && (
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--accent)',
+              background: 'var(--accent-soft)',
+              borderRadius: 9,
+              padding: '6px 10px',
+              marginTop: 6,
+            }}
+          >
+            🔁 {dict.echoDrillHint}
+          </div>
+        )}
 
         <div className="quick-chips">
           <button
             type="button"
             className="chip-btn"
+            disabled={paused}
+            onClick={() => handleQuickPrompt(dict.quickRepeatDePrompt)}
+          >
+            🔁 {dict.quickRepeatDe}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={paused}
+            onClick={() => handleQuickPrompt(dict.quickPieceDePrompt)}
+          >
+            🧩 {dict.quickPieceDe}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={paused}
+            onClick={() => handleQuickPrompt(dict.quickNextDePrompt)}
+          >
+            ➡️ {dict.quickNextDe}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            disabled={paused}
             onClick={() => handleQuickPrompt(dict.quickSlowerPrompt)}
           >
             🐢 {dict.quickSlower}
@@ -343,6 +478,7 @@ export function LiveSessionView({
           <button
             type="button"
             className="chip-btn"
+            disabled={paused}
             onClick={() => handleQuickPrompt(dict.quickExplainPrompt)}
           >
             💡 {dict.quickExplain}
@@ -350,13 +486,7 @@ export function LiveSessionView({
           <button
             type="button"
             className="chip-btn"
-            onClick={() => handleQuickPrompt(dict.quickHintPrompt)}
-          >
-            ✨ {dict.quickHint}
-          </button>
-          <button
-            type="button"
-            className="chip-btn"
+            disabled={paused}
             onClick={() => handleQuickPrompt(dict.quickSavePhrasePrompt)}
           >
             📌 {dict.quickSavePhrase}
@@ -401,12 +531,23 @@ export function LiveSessionView({
       <div className="controls-footer">
         <button
           type="button"
-          className={`btn-secondary ${muted ? 'muted-active' : ''}`}
-          onClick={handleToggleMute}
+          className={`btn-secondary ${paused ? 'muted-active' : ''}`}
+          onClick={() => void handleTogglePause()}
         >
-          {muted ? <MicOff size={18} /> : <Mic size={18} />}
-          {muted ? dict.unmuteBtn : dict.muteBtn}
+          {paused ? <Play size={18} /> : <Pause size={18} />}
+          {paused ? dict.resumeBtn : dict.pauseBtn}
         </button>
+
+        {!paused && (
+          <button
+            type="button"
+            className={`btn-secondary ${muted ? 'muted-active' : ''}`}
+            onClick={handleToggleMute}
+          >
+            {muted ? <MicOff size={18} /> : <Mic size={18} />}
+            {muted ? dict.unmuteBtn : dict.muteBtn}
+          </button>
+        )}
 
         {(connState === 'closed' || connState === 'error') && (
           <button

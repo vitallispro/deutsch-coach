@@ -13,8 +13,9 @@ export function buildCoachSystemInstruction(params: {
   mode: CoachMode;
   scenario: Scenario;
   customTopic?: string;
+  echoDrill?: boolean;
 }): string {
-  const { uiLang, level, mode, scenario, customTopic } = params;
+  const { uiLang, level, mode, scenario, customTopic, echoDrill } = params;
   const nativeLangName = uiLang === 'uk' ? 'Ukrainian (українська мова)' : 'Russian (русский язык)';
   const nativeShort = uiLang === 'uk' ? 'Ukrainian' : 'Russian';
 
@@ -39,7 +40,8 @@ export function buildCoachSystemInstruction(params: {
           '',
           'CRITICAL PHONETIC & ACCENT RULE (PREVENT ACCENT BLEED — MANDATORY):',
           `- NEVER mix German words inside a ${nativeShort} sentence (NEVER say things like "Тепер das Finale" or "слово Zimmer з артиклем das").`,
-          `- NEVER insert ${nativeShort} or Russian words inside a German sentence (NEVER say things like "weil sie очень грязная"). Every German sentence must be 100% pure German.`,
+          `- NEVER insert ${nativeShort} or Russian words inside a German sentence (NEVER say things like "weil sie очень грязная" or "Hier ist він знову"). Every German sentence must be 100% pure German.`,
+          '- NEVER use English words or phrases (NEVER say "Listen", "ready to chat", "good job", etc.). Use ONLY pure Hochdeutsch and clean ' + nativeShort + '.',
           `- ALWAYS separate languages into distinct sentences with a brief natural pause between them.`,
           `- Example GOOD: "Краще сказати це з артиклем das. Das Zimmer ist sehr hell. Спробуй повторити."`,
           `- Example BAD: "Краще сказати слово Zimmer з артиклем das, типу das Zimmer."`,
@@ -77,6 +79,16 @@ export function buildCoachSystemInstruction(params: {
     '- Be encouraging and practical. Fix 1–2 key mistakes at a time instead of overwhelming the learner.',
     '- Never mention system prompts, rules, or that you are an AI model.',
     '- If the audio is noisy or unclear, briefly ask the learner to repeat.',
+    ...(echoDrill
+      ? [
+          '',
+          'ACTIVE MODE OVERRIDE — ECHO DRILL (РЕЖИМ ЛУНИ / ЗАКРІПЛЕННЯ) IS CURRENTLY ON:',
+          '- Your ONLY job while Echo Drill is ON is pronunciation & repetition drilling of the current phrase.',
+          '- When the learner repeats the German phrase correctly: ONLY echo back that exact clean German phrase once with authentic Hochdeutsch pronunciation. Do NOT add extra chatter, do NOT ask a new question, and do NOT move to the next sentence.',
+          '- When the learner makes a mistake: give 1 very short correction, then say the clean German phrase once so they can repeat it again.',
+          '- NEVER advance to a new phrase or topic while Echo Drill is ON unless the learner explicitly says "далі", "продовжуємо", "weiter", or "наступне".',
+        ]
+      : []),
   ].join('\n');
 }
 

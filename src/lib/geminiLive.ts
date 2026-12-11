@@ -24,6 +24,7 @@ export type LiveConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
+  | 'paused'
   | 'error'
   | 'closed';
 
@@ -40,6 +41,7 @@ export interface LiveSessionCallbacks {
   onCoachSpeaking: (speaking: boolean) => void;
   onMicLevel: (level: number) => void;
   onSaveVocabCard?: (card: SaveVocabCardPayload) => { saved: boolean; alreadyExisted?: boolean } | void;
+  onUsageUpdate?: (totalTokens: number) => void;
 }
 
 export interface ConnectOptions {
@@ -409,6 +411,10 @@ export class GeminiLiveCoachClient {
       }
     }
 
+    if (msg.usageMetadata?.totalTokenCount) {
+      this.callbacks.onUsageUpdate?.(msg.usageMetadata.totalTokenCount);
+    }
+
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) {
       this.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
     }
@@ -566,6 +572,87 @@ export class GeminiLiveCoachClient {
     this.consecutiveFailures = 0;
     this.handledFailureGen = -1;
     await this.performSeamlessReconnect(false);
+  }
+
+  /** Pause the live session cleanly: closes WebSocket & mic to avoid 120s inactivity timeout while keeping transcript context */
+  async pause(): Promise<void> {
+    this.manualDisconnect = true;
+    this.reconnecting = false;
+    this.setupCompleted = false;
+    this.goAwayPending = false;
+    this.connectionGen += 1;
+    this.clearTimers();
+
+    await stopBackgroundVoiceSession();
+
+    if (this.mic) {
+      await this.mic.stop();
+      this.mic = null;
+    }
+    this.micEnabled = false;
+    this.callbacks.onMicLevel(0);
+
+    this.player?.interrupt();
+
+    if (this.session) {
+      try {
+        this.session.close();
+      } catch {
+        // ignore
+      }
+      this.session = null;
+    }
+
+    this.callbacks.onStateChange('paused');
+  }
+
+  /** Resume a paused session seamlessly with preserved transcript context */
+  async resume(startWithMic = true): Promise<void> {
+    if (!this.connectOptions) return;
+    this.manualDisconnect = false;
+    this.reconnecting = false;
+    this.setupCompleted = false;
+    this.consecutiveFailures = 0;
+    this.handledFailureGen = -1;
+    this.goAwayPending = false;
+
+    this.callbacks.onStateChange('connecting');
+
+    try {
+      if (!this.player) {
+        this.player = new PcmPlayer((speaking) => {
+          const wasSpeaking = this.isCoachSpeakingNow;
+          this.isCoachSpeakingNow = speaking;
+          if (wasSpeaking && !speaking) {
+            this.coachStoppedAt = Date.now();
+          }
+          this.callbacks.onCoachSpeaking(speaking);
+          if (!speaking && this.goAwayPending && !this.reconnecting && !this.manualDisconnect) {
+            void this.performSeamlessReconnect(false);
+          }
+        });
+      }
+
+      if (startWithMic) {
+        await ensureNativeMicPermission();
+      }
+
+      // Force fresh WebSocket with transcript fallback if paused for a while (resumption handle may expire)
+      await this.openLiveWebSocket(false);
+
+      if (startWithMic && !this.mic) {
+        await this.startMic();
+      }
+
+      await startBackgroundVoiceSession(
+        this.connectOptions.notificationTitle || 'Deutsch Coach — Live',
+        this.connectOptions.notificationText || 'Voice session active. You can turn off the screen.',
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Resume failed.';
+      this.callbacks.onStateChange('error', msg);
+      throw err;
+    }
   }
 
   async startMic(): Promise<void> {
