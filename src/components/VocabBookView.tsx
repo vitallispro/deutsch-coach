@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CheckSquare,
   Circle,
+  Loader2,
   Mic,
   Plus,
   Search,
@@ -10,7 +11,10 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import type { UiLang } from '../../shared/types.ts';
+import type { PronunciationCheckResult, UiLang } from '../../shared/types.ts';
+import { requestPronunciationCheck } from '../lib/api.ts';
+import { MicRecorder, encodeBase64PcmChunksToWavBase64 } from '../lib/audio.ts';
+import { ensureNativeMicPermission } from '../lib/backgroundAudio.ts';
 import { t } from '../lib/i18n.ts';
 import {
   addManualVocab,
@@ -50,6 +54,99 @@ export function VocabBookView({
   const [newGerman, setNewGerman] = useState('');
   const [newTranslation, setNewTranslation] = useState('');
   const [newExample, setNewExample] = useState('');
+
+  // Blind verbatim pronunciation check state
+  const [recordingCardId, setRecordingCardId] = useState<string | null>(null);
+  const [checkingCardId, setCheckingCardId] = useState<string | null>(null);
+  const [checkResults, setCheckResults] = useState<Record<string, PronunciationCheckResult>>({});
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const recorderRef = useRef<MicRecorder | null>(null);
+  const chunksRef = useRef<string[]>([]);
+  const autoStopTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoStopTimerRef.current !== null) {
+        window.clearTimeout(autoStopTimerRef.current);
+      }
+      void recorderRef.current?.stop();
+    };
+  }, []);
+
+  const stopAndEvaluateCard = async (entry: PersonalVocabEntry) => {
+    if (autoStopTimerRef.current !== null) {
+      window.clearTimeout(autoStopTimerRef.current);
+      autoStopTimerRef.current = null;
+    }
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setRecordingCardId(null);
+
+    if (rec) {
+      await rec.stop();
+    }
+
+    const chunks = chunksRef.current;
+    chunksRef.current = [];
+    if (chunks.length === 0) return;
+
+    setCheckingCardId(entry.id);
+    setCheckError(null);
+    try {
+      const wavBase64 = encodeBase64PcmChunksToWavBase64(chunks, 16000);
+      const result = await requestPronunciationCheck({
+        targetGerman: entry.german,
+        audioWavBase64: wavBase64,
+        uiLang,
+      });
+      setCheckResults((prev) => ({ ...prev, [entry.id]: result }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Check failed';
+      setCheckError(msg === 'NO_API_KEY' ? dict.noApiKeyError : msg);
+    } finally {
+      setCheckingCardId(null);
+    }
+  };
+
+  const handleToggleCardCheck = async (entry: PersonalVocabEntry) => {
+    if (checkingCardId) return;
+
+    // If already recording this card -> stop and evaluate
+    if (recordingCardId === entry.id) {
+      await stopAndEvaluateCard(entry);
+      return;
+    }
+
+    // If recording another card -> cancel previous first
+    if (recorderRef.current) {
+      if (autoStopTimerRef.current !== null) {
+        window.clearTimeout(autoStopTimerRef.current);
+        autoStopTimerRef.current = null;
+      }
+      await recorderRef.current.stop();
+      recorderRef.current = null;
+      chunksRef.current = [];
+    }
+
+    setCheckError(null);
+    try {
+      await ensureNativeMicPermission();
+      const rec = new MicRecorder();
+      chunksRef.current = [];
+      recorderRef.current = rec;
+      setRecordingCardId(entry.id);
+      await rec.start((base64Pcm) => {
+        chunksRef.current.push(base64Pcm);
+      });
+      autoStopTimerRef.current = window.setTimeout(() => {
+        void stopAndEvaluateCard(entry);
+      }, 15000);
+    } catch (err) {
+      recorderRef.current = null;
+      setRecordingCardId(null);
+      setCheckError(err instanceof Error ? err.message : 'Mic access error');
+    }
+  };
 
   const learningCount = useMemo(() => entries.filter((e) => !e.mastered).length, [entries]);
   const masteredCount = entries.length - learningCount;
@@ -360,7 +457,13 @@ export function VocabBookView({
           )}
         </div>
 
-        {filtered.length === 0 ? (
+          {checkError && (
+            <div className="error-banner" style={{ marginBottom: 12 }}>
+              {checkError}
+            </div>
+          )}
+
+          {filtered.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: '8px 0 0' }}>
             {entries.length === 0 ? dict.vocabEmpty : dict.vocabNoMatches}
           </p>
@@ -427,18 +530,153 @@ export function VocabBookView({
                         <div className="vocab-de">{entry.german}</div>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ height: 30, padding: '0 8px' }}
-                      onClick={() => speakGermanText(entry.german)}
-                      title={dict.vocabListen}
-                    >
-                      <Volume2 size={14} />
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{
+                          height: 30,
+                          padding: '0 8px',
+                          background:
+                            recordingCardId === entry.id ? 'var(--danger-soft)' : undefined,
+                          borderColor:
+                            recordingCardId === entry.id ? 'var(--danger)' : undefined,
+                          color: recordingCardId === entry.id ? 'var(--danger)' : undefined,
+                        }}
+                        disabled={checkingCardId === entry.id}
+                        onClick={() => void handleToggleCardCheck(entry)}
+                        title={dict.vocabCheckPronunciation}
+                      >
+                        {checkingCardId === entry.id ? (
+                          <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
+                        ) : recordingCardId === entry.id ? (
+                          <>
+                            <Square size={12} fill="currentColor" />
+                            <span style={{ fontSize: 11.5 }}>{dict.vocabStopCheck}</span>
+                          </>
+                        ) : (
+                          <Mic size={14} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ height: 30, padding: '0 8px' }}
+                        onClick={() => speakGermanText(entry.german)}
+                        title={dict.vocabListen}
+                      >
+                        <Volume2 size={14} />
+                      </button>
+                    </div>
                   </div>
                   {entry.translation && <div className="vocab-tr">{entry.translation}</div>}
                   {entry.example && <div className="vocab-ex">«{entry.example}»</div>}
+
+                  {checkingCardId === entry.id && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        fontSize: 12,
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {dict.vocabChecking}
+                    </div>
+                  )}
+
+                  {checkResults[entry.id] && (
+                    <div
+                      style={{
+                        marginTop: 9,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: checkResults[entry.id].isExactMatch
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg)',
+                        border: `1px solid ${
+                          checkResults[entry.id].isExactMatch ? 'var(--accent)' : 'var(--border)'
+                        }`,
+                        fontSize: 12.5,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontWeight: 700,
+                          color: checkResults[entry.id].isExactMatch
+                            ? 'var(--accent)'
+                            : checkResults[entry.id].accuracyScore >= 70
+                              ? 'var(--amber)'
+                              : 'var(--danger)',
+                        }}
+                      >
+                        <span>
+                          {checkResults[entry.id].isExactMatch ? '✓ ' : '🎯 '}
+                          {checkResults[entry.id].accuracyScore}%
+                        </span>
+                      </div>
+
+                      <div>
+                        <span style={{ color: 'var(--text-muted)' }}>{dict.vocabHeardLabel}: </span>
+                        <strong>
+                          «{checkResults[entry.id].heardTranscript || '—'}»
+                        </strong>
+                      </div>
+
+                      {checkResults[entry.id].missingWords.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                          <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                            {dict.vocabMissingLabel}:
+                          </span>
+                          {checkResults[entry.id].missingWords.map((w, idx) => (
+                            <span
+                              key={`${w}_${idx}`}
+                              style={{
+                                background: 'var(--danger-soft)',
+                                color: 'var(--danger)',
+                                padding: '1px 6px',
+                                borderRadius: 6,
+                                fontWeight: 600,
+                              }}
+                            >
+                              {w}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {checkResults[entry.id].wrongWords.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                          <span style={{ color: 'var(--amber)', fontWeight: 600 }}>
+                            {dict.vocabWrongLabel}:
+                          </span>
+                          {checkResults[entry.id].wrongWords.map((w, idx) => (
+                            <span
+                              key={`${w}_${idx}`}
+                              style={{
+                                background: 'var(--amber-soft)',
+                                color: 'var(--amber)',
+                                padding: '1px 6px',
+                                borderRadius: 6,
+                                fontWeight: 600,
+                              }}
+                            >
+                              {w}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div style={{ color: 'var(--text-muted)' }}>
+                        {checkResults[entry.id].feedback}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div

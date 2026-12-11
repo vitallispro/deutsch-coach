@@ -2,10 +2,12 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type {
   CefrLevel,
   CoachMode,
+  PronunciationCheckResult,
   SessionReviewReport,
   TranscriptEntry,
   UiLang,
 } from '../shared/types.ts';
+import { comparePronunciationVerbatim } from '../shared/pronunciation.ts';
 
 export async function generateGermanReview(params: {
   apiKey: string;
@@ -197,4 +199,59 @@ ${formattedTranscript}`;
   }
 
   throw lastError instanceof Error ? lastError : new Error('Failed to summarize session.');
+}
+
+export async function checkPronunciationServerSide(params: {
+  apiKey: string;
+  model: string;
+  targetGerman: string;
+  audioWavBase64: string;
+  uiLang: UiLang;
+}): Promise<PronunciationCheckResult> {
+  const { apiKey, model, targetGerman, audioWavBase64, uiLang } = params;
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta' },
+  });
+
+  const blindPrompt =
+    'Listen carefully to this short German audio recording. Transcribe STRICTLY VERBATIM only the exact German words that were actually spoken aloud. Do NOT fix grammar, do NOT add omitted words, do NOT complete incomplete sentences, and do NOT output anything except the exact spoken words (or an empty string if silent).';
+
+  const candidateModels = [
+    'gemini-3.5-flash',
+    model,
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+  ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+
+  let lastError: unknown;
+  for (const candidateModel of candidateModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model: candidateModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: blindPrompt },
+              {
+                inlineData: {
+                  mimeType: 'audio/wav',
+                  data: audioWavBase64,
+                },
+              },
+            ],
+          },
+        ],
+        config: { temperature: 0.0 },
+      });
+
+      const heard = (response.text || '').trim();
+      return comparePronunciationVerbatim(targetGerman, heard, uiLang);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Failed to check pronunciation.');
 }

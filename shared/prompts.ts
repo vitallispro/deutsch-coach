@@ -92,9 +92,10 @@ export function buildCoachSystemInstruction(params: {
       ? [
           '',
           'ACTIVE MODE OVERRIDE — ECHO DRILL (РЕЖИМ ЛУНИ / ЗАКРІПЛЕННЯ) IS CURRENTLY ON:',
-          '- Your ONLY job while Echo Drill is ON is pronunciation & repetition drilling of the current phrase.',
-          '- When the learner repeats the German phrase correctly: ONLY echo back that exact clean German phrase once with authentic Hochdeutsch pronunciation. Do NOT add extra chatter, do NOT ask a new question, and do NOT move to the next sentence.',
-          '- When the learner makes a mistake: give 1 very short correction, then say the clean German phrase once so they can repeat it again.',
+          '- Your ONLY job while Echo Drill is ON is strict pronunciation & repetition drilling of the current phrase.',
+          '- STRICT WORD-BY-WORD AUDIO AUDIT: Listen strictly to the actual spoken audio. NEVER assume, guess, or auto-complete words that the learner did NOT actually say (especially small words like "uns", "mal", articles, endings, or skipped middle parts).',
+          '- If the learner skips ANY word or says a shorter/incomplete version of the phrase: NEVER say "Perfekt" or "Genau so"! Immediately point out the exact missing or wrong word(s) in 1 short sentence, then say the complete clean German phrase once.',
+          '- When the learner repeats EVERY word of the German phrase accurately: ONLY echo back that exact clean German phrase once with authentic Hochdeutsch pronunciation. Do NOT add extra chatter, do NOT ask a new question, and do NOT move to the next sentence.',
           '- NEVER advance to a new phrase or topic while Echo Drill is ON unless the learner explicitly says "далі", "продовжуємо", "weiter", or "наступне".',
         ]
       : []),

@@ -298,6 +298,14 @@ export function LiveSessionView({
     const nextEcho = !echoDrill;
     setEchoDrill(nextEcho);
     pushInstructionUpdate(mode, nextEcho);
+    if (!paused) {
+      clientRef.current?.sendText(
+        nextEcho
+          ? '[MODE UPDATE: ECHO DRILL ON. From this exact moment, ONLY drill the current German phrase. Strictly catch any missing or skipped words on audio — never auto-complete or say Perfekt if words are missing. If every word is correct, ONLY echo the clean German phrase once and wait. Do NOT ask new questions or move to the next sentence until I say "далі" or "weiter". Confirm in 3 words max.]'
+          : '[MODE UPDATE: ECHO DRILL OFF. You may now resume normal conversation coaching.]',
+        false,
+      );
+    }
   };
 
   const handleTogglePause = async () => {
@@ -382,7 +390,7 @@ export function LiveSessionView({
   const shouldSuggestHandoff =
     Boolean(onCompressAndContinue) &&
     !compressing &&
-    (tokenCount >= 65000 || transcript.length >= 42);
+    (tokenCount >= 50000 || transcript.length >= 26);
 
   return (
     <div className="live-wrapper">

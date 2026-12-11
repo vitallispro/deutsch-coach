@@ -1,6 +1,7 @@
 import type {
   CefrLevel,
   CoachMode,
+  PronunciationCheckResult,
   SavedSession,
   SessionReviewReport,
   TranscriptEntry,
@@ -9,6 +10,7 @@ import type {
 import {
   DEFAULT_LIVE_MODEL,
   DEFAULT_REVIEW_MODEL,
+  checkPronunciationClientSide,
   deleteLocalSession,
   generateGermanReviewClientSide,
   getLocalApiKey,
@@ -183,6 +185,35 @@ export async function requestContextHandoffSummary(payload: {
     throw new Error(data.error || 'Summary error');
   }
   return String(data.summary || '');
+}
+
+export async function requestPronunciationCheck(payload: {
+  targetGerman: string;
+  audioWavBase64: string;
+  uiLang: UiLang;
+}): Promise<PronunciationCheckResult> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) {
+      throw new Error('NO_API_KEY');
+    }
+    return checkPronunciationClientSide({ ...payload, apiKey });
+  }
+
+  const res = await fetch('/api/check-pronunciation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) {
+      return checkPronunciationClientSide({ ...payload, apiKey: localKey });
+    }
+    throw new Error(data.error || 'Pronunciation check error');
+  }
+  return data.result as PronunciationCheckResult;
 }
 
 export async function fetchSessions(): Promise<SavedSession[]> {

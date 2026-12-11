@@ -49,6 +49,15 @@ export interface VocabItem {
   example: string;
 }
 
+export interface PronunciationCheckResult {
+  heardTranscript: string;
+  isExactMatch: boolean;
+  accuracyScore: number; // 0-100
+  missingWords: string[];
+  wrongWords: string[];
+  feedback: string;
+}
+
 export interface SessionReviewReport {
   overallScore: number; // 0-100
   estimatedLevel: string;

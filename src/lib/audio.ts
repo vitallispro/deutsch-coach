@@ -65,6 +65,47 @@ export function base64ToInt16Array(base64: string): Int16Array {
   return new Int16Array(bytes.buffer);
 }
 
+/** Encode collected 16kHz 16-bit mono PCM chunks (base64) into a standard WAV base64 string */
+export function encodeBase64PcmChunksToWavBase64(
+  base64Chunks: string[],
+  sampleRate = 16000,
+): string {
+  const arrays = base64Chunks.map((c) => base64ToInt16Array(c));
+  const totalSamples = arrays.reduce((sum, a) => sum + a.length, 0);
+  const pcmByteLength = totalSamples * 2;
+  const buffer = new ArrayBuffer(44 + pcmByteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, pcmByteLength, true);
+
+  const out = new Int16Array(buffer, 44);
+  let offset = 0;
+  for (const arr of arrays) {
+    out.set(arr, offset);
+    offset += arr.length;
+  }
+
+  return arrayBufferToBase64(buffer);
+}
+
 export class MicRecorder {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;

@@ -10,7 +10,11 @@ import type {
   TranscriptEntry,
   UiLang,
 } from '../shared/types.ts';
-import { generateGermanReview, summarizeSessionForHandoff } from './reviewer.ts';
+import {
+  checkPronunciationServerSide,
+  generateGermanReview,
+  summarizeSessionForHandoff,
+} from './reviewer.ts';
 import { deleteSession, listSessions, saveSession } from './storage.ts';
 
 function readEnvConfig() {
@@ -188,6 +192,40 @@ app.post('/api/summarize-handoff', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Помилка стиснення контексту.';
     console.error('[summarize-handoff error]', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/check-pronunciation', async (req, res) => {
+  const cfg = readEnvConfig();
+  if (!cfg.apiKey) {
+    res.status(400).json({ error: 'GEMINI_API_KEY не налаштований у файлі .env.' });
+    return;
+  }
+
+  const { targetGerman, audioWavBase64, uiLang } = req.body as {
+    targetGerman: string;
+    audioWavBase64: string;
+    uiLang: UiLang;
+  };
+
+  if (!targetGerman?.trim() || !audioWavBase64?.trim()) {
+    res.status(400).json({ error: 'Потрібна цільова фраза та аудіо.' });
+    return;
+  }
+
+  try {
+    const result = await checkPronunciationServerSide({
+      apiKey: cfg.apiKey,
+      model: cfg.reviewModel,
+      targetGerman,
+      audioWavBase64,
+      uiLang: uiLang === 'ru' ? 'ru' : 'uk',
+    });
+    res.json({ result });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Помилка перевірки вимови.';
+    console.error('[check-pronunciation error]', err);
     res.status(500).json({ error: message });
   }
 });
