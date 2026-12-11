@@ -14,8 +14,9 @@ export function buildCoachSystemInstruction(params: {
   scenario: Scenario;
   customTopic?: string;
   echoDrill?: boolean;
+  handoffSummary?: string;
 }): string {
-  const { uiLang, level, mode, scenario, customTopic, echoDrill } = params;
+  const { uiLang, level, mode, scenario, customTopic, echoDrill, handoffSummary } = params;
   const nativeLangName = uiLang === 'uk' ? 'Ukrainian (українська мова)' : 'Russian (русский язык)';
   const nativeShort = uiLang === 'uk' ? 'Ukrainian' : 'Russian';
 
@@ -60,6 +61,14 @@ export function buildCoachSystemInstruction(params: {
     modeRules,
     '',
     topicBlock,
+    ...(handoffSummary?.trim()
+      ? [
+          '',
+          'COMPACT MEMORY SUMMARY FROM THE PREVIOUS DIALOGUE (FRESH CLEAN SESSION):',
+          handoffSummary.trim(),
+          'Continue smoothly from where we left off without re-explaining already mastered material.',
+        ]
+      : []),
     '',
     'PACING, DRILLING & SESSION CONTROL (CRITICAL):',
     '- NEVER rush to the next word, part, or topic. When the learner is drilling or repeating a phrase (story breakdown, phrase practice, pronunciation drill), STAY on the current phrase and DO NOT introduce the next part until the learner explicitly signals they are ready to move on (e.g. "далі", "продовжуємо", "наступне", "достатньо", "weiter", "дальше").',

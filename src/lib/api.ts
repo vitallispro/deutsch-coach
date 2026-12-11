@@ -15,6 +15,7 @@ import {
   isNativeAndroid,
   listLocalSessions,
   saveLocalSession,
+  summarizeSessionForHandoffClientSide,
 } from './standalone.ts';
 
 export interface HealthResponse {
@@ -152,6 +153,36 @@ export async function requestSessionReview(payload: {
   }
   saveLocalSession(data.session);
   return data;
+}
+
+export async function requestContextHandoffSummary(payload: {
+  uiLang: UiLang;
+  level: CefrLevel;
+  scenarioTitle: string;
+  transcript: TranscriptEntry[];
+}): Promise<string> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) {
+      throw new Error('NO_API_KEY');
+    }
+    return summarizeSessionForHandoffClientSide({ ...payload, apiKey });
+  }
+
+  const res = await fetch('/api/summarize-handoff', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) {
+      return summarizeSessionForHandoffClientSide({ ...payload, apiKey: localKey });
+    }
+    throw new Error(data.error || 'Summary error');
+  }
+  return String(data.summary || '');
 }
 
 export async function fetchSessions(): Promise<SavedSession[]> {

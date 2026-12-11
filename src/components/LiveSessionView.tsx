@@ -20,6 +20,7 @@ import type {
   UiLang,
 } from '../../shared/types.ts';
 import { buildCoachSystemInstruction, buildKickoffMessage } from '../../shared/prompts.ts';
+import { requestContextHandoffSummary } from '../lib/api.ts';
 import { GeminiLiveCoachClient, type LiveConnectionState } from '../lib/geminiLive.ts';
 import { t } from '../lib/i18n.ts';
 import { saveVocabCardFromLive, type PersonalVocabEntry } from '../lib/vocabStore.ts';
@@ -28,12 +29,21 @@ interface LiveSessionViewProps {
   uiLang: UiLang;
   level: CefrLevel;
   initialMode: CoachMode;
+  initialEchoDrill?: boolean;
   voiceName: string;
   scenario: Scenario;
   customTopic?: string;
   initialTranscript?: TranscriptEntry[];
   initialElapsedSeconds?: number;
+  handoffSummary?: string;
   onVocabSaved?: (next: PersonalVocabEntry[]) => void;
+  onCompressAndContinue?: (params: {
+    mode: CoachMode;
+    echoDrill: boolean;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+    summary: string;
+  }) => void;
   onFinishForReview: (params: {
     mode: CoachMode;
     durationSeconds: number;
@@ -56,19 +66,24 @@ export function LiveSessionView({
   uiLang,
   level,
   initialMode,
+  initialEchoDrill = false,
   voiceName,
   scenario,
   customTopic,
   initialTranscript,
   initialElapsedSeconds = 0,
+  handoffSummary,
   onVocabSaved,
+  onCompressAndContinue,
   onFinishForReview,
   onCancel,
 }: LiveSessionViewProps) {
   const dict = t(uiLang);
   const [mode, setMode] = useState<CoachMode>(initialMode);
-  const [echoDrill, setEchoDrill] = useState(false);
+  const [echoDrill, setEchoDrill] = useState(initialEchoDrill);
   const [paused, setPaused] = useState(false);
+  const [compressing, setCompressing] = useState(false);
+  const [tokenCount, setTokenCount] = useState(0);
   const [connState, setConnState] = useState<LiveConnectionState>('connecting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
@@ -109,6 +124,7 @@ export function LiveSessionView({
       },
       onCoachSpeaking: (speaking) => setCoachSpeaking(speaking),
       onMicLevel: (lvl) => setMicLevel(lvl),
+      onUsageUpdate: (tokens) => setTokenCount(tokens),
       onSaveVocabCard: (card) => {
         const sourceScenario =
           scenario.id === 'custom' && customTopic?.trim()
@@ -169,10 +185,12 @@ export function LiveSessionView({
       mode: initialMode,
       scenario,
       customTopic,
-      echoDrill: false,
+      echoDrill: initialEchoDrill,
+      handoffSummary,
     });
 
     const isContinuingFromHistory = Boolean(initialTranscript && initialTranscript.length > 0);
+    const isHandoffSession = Boolean(handoffSummary?.trim());
 
     void client
       .connect({
@@ -188,7 +206,14 @@ export function LiveSessionView({
         })),
       })
       .then(() => {
-        if (isContinuingFromHistory) {
+        if (isHandoffSession) {
+          client.sendText(
+            uiLang === 'uk'
+              ? 'Ми щойно стиснули попередній діалог у коротке резюме і перейшли в новий чистий діалог. Коротко (1 речення) підтвердь це і одразу продовжуй з того місця, на якому ми зупинилися.'
+              : 'Мы только что сжали предыдущий диалог в короткое резюме и перешли в новый чистый диалог. Коротко (1 предложение) подтверди это и сразу продолжай с того места, на котором мы остановились.',
+            false,
+          );
+        } else if (isContinuingFromHistory) {
           client.sendText(
             uiLang === 'uk'
               ? 'Ми щойно повернулися до нашої попередньої сесії. Коротко (1 речення) привітай мене і нагадай, на чому ми зупинилися, щоб продовжити.'
@@ -228,8 +253,39 @@ export function LiveSessionView({
       scenario,
       customTopic,
       echoDrill: nextEchoDrill,
+      handoffSummary,
     });
     clientRef.current?.updateSystemInstruction(updatedInstruction);
+  };
+
+  const handleCompressAndContinue = async () => {
+    if (compressing || transcript.length === 0 || !onCompressAndContinue) return;
+    setCompressing(true);
+    setErrorMsg(null);
+    try {
+      await clientRef.current?.disconnect();
+      const scenarioTitle =
+        scenario.id === 'custom' && customTopic?.trim()
+          ? customTopic.trim()
+          : scenario.title[uiLang];
+      const summary = await requestContextHandoffSummary({
+        uiLang,
+        level,
+        scenarioTitle,
+        transcript,
+      });
+      onCompressAndContinue({
+        mode,
+        echoDrill,
+        durationSeconds: Math.max(1, elapsedRef.current),
+        transcript,
+        summary,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to compress context.';
+      setErrorMsg(msg === 'NO_API_KEY' ? dict.noApiKeyError : msg);
+      setCompressing(false);
+    }
   };
 
   const handleSwitchMode = (nextMode: CoachMode) => {
@@ -323,10 +379,50 @@ export function LiveSessionView({
               : dict.statusClosed;
 
   const orbScale = paused || muted ? 1 : coachSpeaking ? 1.06 : 1 + micLevel * 0.14;
+  const shouldSuggestHandoff =
+    Boolean(onCompressAndContinue) &&
+    !compressing &&
+    (tokenCount >= 65000 || transcript.length >= 42);
 
   return (
     <div className="live-wrapper">
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+      {handoffSummary && (
+        <div
+          style={{
+            background: 'var(--accent-soft)',
+            color: 'var(--accent)',
+            border: '1px solid var(--border)',
+            borderRadius: 11,
+            padding: '7px 12px',
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          ✨ {dict.handoffActivePill}
+        </div>
+      )}
+      {shouldSuggestHandoff && (
+        <div
+          className="alert-banner"
+          style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}
+        >
+          <span style={{ fontSize: 13 }}>{dict.handoffBannerText}</span>
+          <button
+            type="button"
+            className="pill-btn active"
+            style={{ padding: '6px 12px', fontSize: 12.5 }}
+            onClick={() => void handleCompressAndContinue()}
+          >
+            ✨ {dict.handoffBtn}
+          </button>
+        </div>
+      )}
+      {compressing && (
+        <div className="alert-banner">
+          <span>✨ {dict.handoffWorking}</span>
+        </div>
+      )}
       {savedToast && (
         <div
           style={{
@@ -491,6 +587,16 @@ export function LiveSessionView({
           >
             📌 {dict.quickSavePhrase}
           </button>
+          {onCompressAndContinue && transcript.length >= 8 && (
+            <button
+              type="button"
+              className="chip-btn"
+              disabled={compressing}
+              onClick={() => void handleCompressAndContinue()}
+            >
+              ✨ {dict.handoffChipBtn}
+            </button>
+          )}
         </div>
       </div>
 

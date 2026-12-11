@@ -265,3 +265,59 @@ ${formattedTranscript}`;
 
   throw lastError instanceof Error ? lastError : new Error('Failed to generate session review.');
 }
+
+export async function summarizeSessionForHandoffClientSide(params: {
+  apiKey: string;
+  uiLang: UiLang;
+  level: CefrLevel;
+  scenarioTitle: string;
+  transcript: TranscriptEntry[];
+}): Promise<string> {
+  const { apiKey, uiLang, level, scenarioTitle, transcript } = params;
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: 'v1beta' },
+  });
+
+  const formattedTranscript = transcript
+    .slice(-80)
+    .map((entry, idx) => `${idx + 1}. [${entry.speaker === 'user' ? 'LEARNER' : 'COACH'}]: ${entry.text}`)
+    .join('\n');
+
+  const prompt = `Summarize this German voice coaching session into a compact handoff memory (max 10 short bullet points) so a fresh Live voice session can continue smoothly without losing progress.
+Keep German phrases exact. Write notes in ${uiLang === 'uk' ? 'Ukrainian' : 'Russian'}.
+Include:
+1. Topic & preferred practice style/rules agreed with the learner.
+2. German phrases/words already practiced well.
+3. German phrases/words still being drilled or needing attention.
+4. Exact point where we stopped so the coach can continue immediately.
+
+LEVEL: ${level}
+SCENARIO: ${scenarioTitle}
+
+TRANSCRIPT:
+${formattedTranscript}`;
+
+  const candidateModels = [
+    DEFAULT_REVIEW_MODEL,
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+  ];
+
+  let lastError: unknown;
+  for (const candidateModel of candidateModels) {
+    try {
+      const response = await ai.models.generateContent({
+        model: candidateModel,
+        contents: prompt,
+        config: { temperature: 0.2 },
+      });
+      const text = response.text?.trim();
+      if (text) return text;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Failed to summarize session.');
+}

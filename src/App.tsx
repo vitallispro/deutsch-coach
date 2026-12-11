@@ -45,7 +45,7 @@ import { ArticleTrainerView } from './components/ArticleTrainerView.tsx';
 import { LiveSessionView } from './components/LiveSessionView.tsx';
 import { ReportView } from './components/ReportView.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
-import { VocabBookView } from './components/VocabBookView.tsx';
+import { VocabBookView, type VocabPracticeStyle } from './components/VocabBookView.tsx';
 
 type Screen = 'home' | 'live' | 'analyzing' | 'report';
 type HomeTab = 'practice' | 'articles' | 'vocab' | 'history';
@@ -66,6 +66,9 @@ export default function App() {
   const [vocabEntries, setVocabEntries] = useState<PersonalVocabEntry[]>(listPersonalVocab());
   const [activeReportSession, setActiveReportSession] = useState<SavedSession | null>(null);
   const [resumeSession, setResumeSession] = useState<SavedSession | null>(null);
+  const [liveSessionKey, setLiveSessionKey] = useState(0);
+  const [handoffSummary, setHandoffSummary] = useState<string | undefined>(undefined);
+  const [initialEchoDrill, setInitialEchoDrill] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
@@ -97,6 +100,9 @@ export default function App() {
   const handleStartLive = () => {
     setReviewError(null);
     setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
+    setLiveSessionKey((k) => k + 1);
     if (health && !health.hasApiKey) {
       setShowSettings(true);
       return;
@@ -116,7 +122,32 @@ export default function App() {
     setScenarioId(target.scenarioId);
     setCustomTopic(target.customTopic || '');
     setResumeSession(target);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
+    setLiveSessionKey((k) => k + 1);
     setScreen('live');
+  };
+
+  const handleCompressAndContinue = async (params: {
+    mode: CoachMode;
+    echoDrill: boolean;
+    durationSeconds: number;
+    transcript: TranscriptEntry[];
+    summary: string;
+  }) => {
+    const draft = buildSessionDraft({
+      mode: params.mode,
+      durationSeconds: params.durationSeconds,
+      transcript: params.transcript,
+    });
+    await saveRawSessionApi(draft);
+    setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
+
+    setMode(params.mode);
+    setResumeSession(null);
+    setHandoffSummary(params.summary);
+    setInitialEchoDrill(params.echoDrill);
+    setLiveSessionKey((k) => k + 1);
   };
 
   const buildSessionDraft = (params: {
@@ -182,6 +213,8 @@ export default function App() {
   }) => {
     const draft = buildSessionDraft(params);
     setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
     // Save immediately BEFORE calling Gemini so the conversation is never lost
     await saveRawSessionApi(draft);
     setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
@@ -199,6 +232,8 @@ export default function App() {
       setSessions((prev) => [draft, ...prev.filter((s) => s.id !== draft.id)]);
     }
     setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
     setScreen('home');
   };
 
@@ -207,15 +242,37 @@ export default function App() {
     setSessions((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const handlePracticeVocabByVoice = (words: PersonalVocabEntry[]) => {
+  const handlePracticeVocabByVoice = (
+    words: PersonalVocabEntry[],
+    style: VocabPracticeStyle = 'dialogue',
+  ) => {
     const listStr = words.map((w) => w.german).join('; ');
     setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(style === 'echo');
+    setLiveSessionKey((k) => k + 1);
     setScenarioId('custom');
-    setCustomTopic(
-      uiLang === 'uk'
-        ? `Тренування моїх слів і фраз у живій розмові: ${listStr}. Проси мене складати речення або повторювати ці фрази в контексті, не поспішай і мʼяко виправляй.`
-        : `Тренировка моих слов и фраз в живом разговоре: ${listStr}. Проси меня составлять предложения или повторять эти фразы в контексте, не торопись и мягко исправляй.`,
-    );
+
+    if (style === 'echo') {
+      setCustomTopic(
+        uiLang === 'uk'
+          ? `Ехо-закріплення моїх фраз і слів: ${listStr}. Відпрацьовуємо по одній фразі за раз: повторюй за мною чистий німецький еталон і не переходь до наступної, поки я не скажу «далі».`
+          : `Эхо-закрепление моих фраз и слов: ${listStr}. Отрабатываем по одной фразе за раз: повторяй за мной чистый немецкий эталон и не переходи к следующей, пока я не скажу «дальше».`,
+      );
+    } else if (style === 'story') {
+      setCustomTopic(
+        uiLang === 'uk'
+          ? `Міні-історія з моїми словами й фразами: ${listStr}. Склади коротку живу історію (3–4 речення) з цими фразами, а потім розбирай її зі мною по частинах, не поспішаючи.`
+          : `Мини-история с моими словами и фразами: ${listStr}. Составь короткую живую историю (3–4 предложения) с этими фразами, а потом разбирай её со мной по частям, не торопясь.`,
+      );
+    } else {
+      setCustomTopic(
+        uiLang === 'uk'
+          ? `Живий діалог із моїми словами й фразами: ${listStr}. Проси мене використовувати ці фрази в реченнях, не поспішай і мʼяко виправляй.`
+          : `Живой диалог с моими словами и фразами: ${listStr}. Проси меня использовать эти фразы в предложениях, не торопись и мягко исправляй.`,
+      );
+    }
+
     if (health && !health.hasApiKey) {
       setShowSettings(true);
       return;
@@ -533,15 +590,19 @@ export default function App() {
 
         {screen === 'live' && (
           <LiveSessionView
+            key={liveSessionKey}
             uiLang={uiLang}
             level={level}
             initialMode={mode}
+            initialEchoDrill={initialEchoDrill}
             voiceName={voiceName}
             scenario={selectedScenario}
             customTopic={customTopic}
             initialTranscript={resumeSession?.transcript}
             initialElapsedSeconds={resumeSession?.durationSeconds || 0}
+            handoffSummary={handoffSummary}
             onVocabSaved={setVocabEntries}
+            onCompressAndContinue={(p) => void handleCompressAndContinue(p)}
             onFinishForReview={handleFinishForReview}
             onCancel={(params) => void handleCancelLive(params)}
           />

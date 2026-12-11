@@ -10,7 +10,7 @@ import type {
   TranscriptEntry,
   UiLang,
 } from '../shared/types.ts';
-import { generateGermanReview } from './reviewer.ts';
+import { generateGermanReview, summarizeSessionForHandoff } from './reviewer.ts';
 import { deleteSession, listSessions, saveSession } from './storage.ts';
 
 function readEnvConfig() {
@@ -152,6 +152,42 @@ app.post('/api/review', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Помилка аналізу сесії.';
     console.error('[review error]', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/summarize-handoff', async (req, res) => {
+  const cfg = readEnvConfig();
+  if (!cfg.apiKey) {
+    res.status(400).json({ error: 'GEMINI_API_KEY не налаштований у файлі .env.' });
+    return;
+  }
+
+  const { uiLang, level, scenarioTitle, transcript } = req.body as {
+    uiLang: UiLang;
+    level: CefrLevel;
+    scenarioTitle: string;
+    transcript: TranscriptEntry[];
+  };
+
+  if (!Array.isArray(transcript) || transcript.length === 0) {
+    res.status(400).json({ error: 'Транскрипт порожній.' });
+    return;
+  }
+
+  try {
+    const summary = await summarizeSessionForHandoff({
+      apiKey: cfg.apiKey,
+      model: cfg.reviewModel,
+      uiLang: uiLang === 'ru' ? 'ru' : 'uk',
+      level: level || 'A2',
+      scenarioTitle: scenarioTitle || 'Deutsch Practice',
+      transcript,
+    });
+    res.json({ summary });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Помилка стиснення контексту.';
+    console.error('[summarize-handoff error]', err);
     res.status(500).json({ error: message });
   }
 });

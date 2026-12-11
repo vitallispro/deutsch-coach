@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  CheckSquare,
   Circle,
   Mic,
   Plus,
   Search,
+  Square,
   Trash2,
   Volume2,
 } from 'lucide-react';
@@ -20,11 +22,13 @@ import {
   type VocabKind,
 } from '../lib/vocabStore.ts';
 
+export type VocabPracticeStyle = 'dialogue' | 'echo' | 'story';
+
 interface VocabBookViewProps {
   uiLang: UiLang;
   entries: PersonalVocabEntry[];
   onEntriesChange: (next: PersonalVocabEntry[]) => void;
-  onPracticeWordsByVoice: (words: PersonalVocabEntry[]) => void;
+  onPracticeWordsByVoice: (words: PersonalVocabEntry[], style: VocabPracticeStyle) => void;
 }
 
 type VocabFilter = 'all' | 'learning' | 'mastered';
@@ -39,6 +43,8 @@ export function VocabBookView({
   const dict = t(uiLang);
   const [filter, setFilter] = useState<VocabFilter>('all');
   const [kindFilter, setKindFilter] = useState<VocabKindFilter>('all');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [practiceStyle, setPracticeStyle] = useState<VocabPracticeStyle>('dialogue');
   const [query, setQuery] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
   const [newGerman, setNewGerman] = useState('');
@@ -82,12 +88,33 @@ export function VocabBookView({
     setShowAddForm(false);
   };
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedEntries = useMemo(
+    () => entries.filter((e) => selectedSet.has(e.id)),
+    [entries, selectedSet],
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleSelectVisible = () => {
+    const visibleIds = filtered.slice(0, 12).map((e) => e.id);
+    setSelectedIds(visibleIds);
+  };
+
   const handleVoicePractice = () => {
+    if (selectedEntries.length > 0) {
+      onPracticeWordsByVoice(selectedEntries, practiceStyle);
+      return;
+    }
     const base = kindFilter === 'all' ? entries : entries.filter((e) => inferVocabKind(e) === kindFilter);
     const pool = base.filter((e) => !e.mastered);
     const chosen = (pool.length > 0 ? pool : base).slice(0, 8);
     if (chosen.length === 0) return;
-    onPracticeWordsByVoice(chosen);
+    onPracticeWordsByVoice(chosen, practiceStyle);
   };
 
   return (
@@ -131,11 +158,83 @@ export function VocabBookView({
                 onClick={handleVoicePractice}
               >
                 <Mic size={15} />
-                {dict.vocabPracticeVoice}
+                {selectedEntries.length > 0
+                  ? `${dict.vocabPracticeSelected} (${selectedEntries.length})`
+                  : dict.vocabPracticeVoice}
               </button>
             )}
           </div>
         </div>
+
+        {entries.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '9px 11px',
+              marginBottom: 12,
+              background: 'var(--bg)',
+              border: '1px solid var(--border)',
+              borderRadius: 12,
+            }}
+          >
+            <div className="lang-toggle">
+              <button
+                type="button"
+                className={practiceStyle === 'dialogue' ? 'active' : ''}
+                onClick={() => setPracticeStyle('dialogue')}
+              >
+                🗣️ {dict.vocabStyleDialogue}
+              </button>
+              <button
+                type="button"
+                className={practiceStyle === 'echo' ? 'active' : ''}
+                onClick={() => setPracticeStyle('echo')}
+              >
+                🔁 {dict.vocabStyleEcho}
+              </button>
+              <button
+                type="button"
+                className={practiceStyle === 'story' ? 'active' : ''}
+                onClick={() => setPracticeStyle('story')}
+              >
+                📖 {dict.vocabStyleStory}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+              {selectedEntries.length > 0 ? (
+                <>
+                  <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                    {dict.vocabSelectedCount}: {selectedEntries.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    {dict.vocabClearSelection}
+                  </button>
+                </>
+              ) : (
+                filtered.length > 0 && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                    onClick={handleSelectVisible}
+                  >
+                    {dict.vocabSelectVisible}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )}
 
         {showAddForm && (
           <form
@@ -267,12 +366,16 @@ export function VocabBookView({
           </p>
         ) : (
           <div className="vocab-grid">
-            {filtered.map((entry) => (
+            {filtered.map((entry) => {
+              const isSelected = selectedSet.has(entry.id);
+              return (
               <div
                 key={entry.id}
                 className="vocab-card"
                 style={{
                   opacity: entry.mastered ? 0.72 : 1,
+                  borderColor: isSelected ? 'var(--accent)' : undefined,
+                  background: isSelected ? 'var(--accent-soft)' : undefined,
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
@@ -288,24 +391,41 @@ export function VocabBookView({
                       gap: 8,
                     }}
                   >
-                    <div>
-                      {inferVocabKind(entry) === 'phrase' && (
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            fontSize: 11,
-                            fontWeight: 600,
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            background: 'var(--accent-soft)',
-                            color: 'var(--accent)',
-                            marginBottom: 4,
-                          }}
-                        >
-                          {dict.vocabTypePhrase}
-                        </span>
-                      )}
-                      <div className="vocab-de">{entry.german}</div>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => toggleSelect(entry.id)}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          padding: '2px 0 0',
+                          cursor: 'pointer',
+                          color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
+                          flexShrink: 0,
+                        }}
+                        aria-label={entry.german}
+                      >
+                        {isSelected ? <CheckSquare size={18} /> : <Square size={18} />}
+                      </button>
+                      <div>
+                        {inferVocabKind(entry) === 'phrase' && (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: 'var(--accent-soft)',
+                              color: 'var(--accent)',
+                              marginBottom: 4,
+                            }}
+                          >
+                            {dict.vocabTypePhrase}
+                          </span>
+                        )}
+                        <div className="vocab-de">{entry.german}</div>
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -357,7 +477,8 @@ export function VocabBookView({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
