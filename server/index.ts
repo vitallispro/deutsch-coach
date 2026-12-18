@@ -19,6 +19,7 @@ import type {
 import {
   generateExamMcqTestWithGemini,
   generateFehlerDrillsWithGemini,
+  generateHoerenTestWithGemini,
   generateTutorLessonWithGemini,
   generateWritingTaskWithGemini,
   gradeWritingWithGemini,
@@ -40,7 +41,7 @@ function readEnvConfig() {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     port: Number(process.env.PORT || 3002),
     liveModel: (process.env.GEMINI_LIVE_MODEL || 'gemini-4-live').trim(),
-    reviewModel: (process.env.GEMINI_REVIEW_MODEL || 'gemini-3.8-flash').trim(),
+    reviewModel: (process.env.GEMINI_REVIEW_MODEL || 'gemini-4-hydrogen').trim(),
   };
 }
 
@@ -422,6 +423,27 @@ app.post('/api/exam/tutor-chat', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Помилка відповіді репетитора.';
     console.error('[exam/tutor-chat error]', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/exam/generate-hoeren', async (req, res) => {
+  const cfg = readEnvConfig();
+  if (!cfg.apiKey) {
+    res.status(400).json({ error: 'GEMINI_API_KEY не налаштований у файлі .env.' });
+    return;
+  }
+  const { examFormat, uiLang } = req.body as { examFormat: ExamFormat; uiLang: UiLang };
+  try {
+    const test = await generateHoerenTestWithGemini({
+      apiKey: cfg.apiKey,
+      examFormat: examFormat || 'telc-b1',
+      uiLang: uiLang === 'ru' ? 'ru' : 'uk',
+    });
+    res.json({ test });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Помилка генерації Hörverstehen.';
+    console.error('[exam/generate-hoeren error]', err);
     res.status(500).json({ error: message });
   }
 });

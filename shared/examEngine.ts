@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   EXAM_FORMATS,
   buildFehlerDrillsPrompt,
+  buildGenerateHoerenPrompt,
   buildGenerateMcqExamPrompt,
   buildGenerateWritingTaskPrompt,
   buildGradeWritingPrompt,
@@ -11,6 +12,8 @@ import type {
   FehlerDrillItem,
   FehlerEntry,
   GeneratedExamTest,
+  GeneratedHoerenTest,
+  HoerenDialogueTurn,
   TutorChatMessage,
   TutorLessonContext,
   TutorMiniLesson,
@@ -20,10 +23,10 @@ import type {
 } from './types.ts';
 
 const CANDIDATE_MODELS = [
+  'gemini-4-hydrogen',
   'gemini-3.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
-  'gemini-3.7-flash',
 ];
 
 async function runStructuredJson<T>(
@@ -417,4 +420,174 @@ Write your helpful tutor reply directly (plain readable text, short paragraphs o
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Tutor chat failed.');
+}
+
+async function synthesizeMultiSpeakerGermanTts(params: {
+  apiKey: string;
+  speakerAName: string;
+  speakerBName: string;
+  dialogue: HoerenDialogueTurn[];
+}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string } | null> {
+  const ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+  const contentItems = params.dialogue.map((turn) => ({
+    type: 'text',
+    text: turn.textDe,
+    annotations: [
+      {
+        type: 'speech_metadata',
+        speaker: turn.speaker === 'A' ? params.speakerAName : params.speakerBName,
+        style: turn.style || 'clear natural German B1 speaker',
+      },
+    ],
+  }));
+
+  for (const ttsModel of ttsModels) {
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': params.apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: ttsModel,
+          input: [
+            {
+              type: 'user_input',
+              content: contentItems,
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: {
+              speakers: [
+                { speaker: params.speakerAName, voice: 'Kore' },
+                { speaker: params.speakerBName, voice: 'Puck' },
+              ],
+            },
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        output_audio?: { data?: string; mime_type?: string };
+        outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+      };
+
+      const audioData =
+        data.output_audio?.data ||
+        data.outputs?.find((o) => o.type === 'audio' && o.data)?.data;
+      const mimeType =
+        data.output_audio?.mime_type ||
+        data.outputs?.find((o) => o.type === 'audio' && o.mime_type)?.mime_type ||
+        'audio/wav';
+
+      if (audioData) {
+        return {
+          audioBase64: audioData,
+          audioMimeType: mimeType,
+          ttsModelUsed: ttsModel,
+        };
+      }
+    } catch {
+      // try next fallback TTS model
+    }
+  }
+  return null;
+}
+
+export async function generateHoerenTestWithGemini(params: {
+  apiKey: string;
+  examFormat: ExamFormat;
+  uiLang: UiLang;
+}): Promise<GeneratedHoerenTest> {
+  const prompt = buildGenerateHoerenPrompt(params);
+  const schema = {
+    type: Type.OBJECT,
+    properties: {
+      title: { type: Type.STRING },
+      instructions: { type: Type.STRING },
+      speakerAName: { type: Type.STRING },
+      speakerBName: { type: Type.STRING },
+      dialogue: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            speaker: { type: Type.STRING },
+            speakerName: { type: Type.STRING },
+            textDe: { type: Type.STRING },
+            style: { type: Type.STRING },
+          },
+          required: ['speaker', 'speakerName', 'textDe'],
+        },
+      },
+      questions: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            prompt: { type: Type.STRING },
+            options: { type: Type.ARRAY, items: { type: Type.STRING } },
+            correctIndex: { type: Type.INTEGER },
+            explanation: { type: Type.STRING },
+          },
+          required: ['id', 'prompt', 'options', 'correctIndex', 'explanation'],
+        },
+      },
+    },
+    required: ['title', 'instructions', 'speakerAName', 'speakerBName', 'dialogue', 'questions'],
+  };
+
+  const data = await runStructuredJson<{
+    title: string;
+    instructions: string;
+    speakerAName: string;
+    speakerBName: string;
+    dialogue: HoerenDialogueTurn[];
+    questions: GeneratedHoerenTest['questions'];
+  }>(params.apiKey, prompt, schema, 0.5);
+
+  const speakerAName = data.speakerAName?.trim() || 'Anna';
+  const speakerBName = data.speakerBName?.trim() || 'Markus';
+  const dialogue: HoerenDialogueTurn[] = (data.dialogue || []).map((t, idx) => {
+    const spk: 'A' | 'B' = t.speaker === 'B' || idx % 2 === 1 ? 'B' : 'A';
+    return {
+      speaker: spk,
+      speakerName: t.speakerName?.trim() || (spk === 'A' ? speakerAName : speakerBName),
+      textDe: t.textDe?.trim() || '',
+      style: t.style?.trim(),
+    };
+  }).filter((t) => t.textDe.length > 0);
+
+  const audio = await synthesizeMultiSpeakerGermanTts({
+    apiKey: params.apiKey,
+    speakerAName,
+    speakerBName,
+    dialogue,
+  });
+
+  return {
+    id: `hoeren_${params.examFormat}_${Date.now()}`,
+    examFormat: params.examFormat,
+    title: data.title,
+    instructions: data.instructions,
+    timeLimitMinutes: 15,
+    speakerAName,
+    speakerBName,
+    dialogue,
+    questions: (data.questions || []).map((q, idx) => ({
+      ...q,
+      id: q.id || `hq_${idx + 1}`,
+      correctIndex: Math.max(0, Math.min((q.options?.length || 1) - 1, Number(q.correctIndex) || 0)),
+    })),
+    audioBase64: audio?.audioBase64,
+    audioMimeType: audio?.audioMimeType,
+    ttsModelUsed: audio?.ttsModelUsed,
+  };
 }

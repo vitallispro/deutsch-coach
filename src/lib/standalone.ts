@@ -17,7 +17,7 @@ const LANG_STORAGE = 'deutsch_coach_ui_lang_v1';
 const VOICE_STORAGE = 'deutsch_coach_voice_v1';
 
 export const DEFAULT_LIVE_MODEL = 'gemini-4-live';
-export const DEFAULT_REVIEW_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_REVIEW_MODEL = 'gemini-4-hydrogen';
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform();

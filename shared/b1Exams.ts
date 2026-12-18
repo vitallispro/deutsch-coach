@@ -257,3 +257,22 @@ RULES:
 - Keep fehlerId matching the exact [id=...] from the list above.
 - Return strictly valid JSON matching the schema.`;
 }
+
+export function buildGenerateHoerenPrompt(params: {
+  examFormat: ExamFormat;
+  uiLang: UiLang;
+}): string {
+  const info = EXAM_FORMATS[params.examFormat];
+  const langLabel = params.uiLang === 'uk' ? 'українською мовою' : 'на русском языке';
+
+  return `You are an official German B1 exam author for ${info.fullName}.
+Create ONE authentic CEFR B1 listening comprehension test (Hörverstehen) featuring a natural 2-speaker German dialogue (10 to 14 short, lively turns total) between Speaker A (female, e.g. Anna, Lisa, Frau Weber) and Speaker B (male, e.g. Markus, Lukas, Herr Klein), plus 6 multiple-choice questions.
+Write the dialogue, title, and questions in natural spoken B1 Standard German (Hochdeutsch).
+Write instructions and each question's "explanation" strictly ${langLabel}.
+
+REQUIREMENTS:
+- Realistic everyday Germany B1 topic matching ${info.label} (e.g. Wohnungssuche, Arzttermin, Zugverspätung, Kursanmeldung, Arbeitsplatz/Homeoffice, Urlaubsplanung, Reklamation im Geschäft).
+- Each turn must be spoken-style German (1–3 sentences per turn), natural and clear, with a short English style hint for TTS acting (e.g. "friendly and natural", "slightly surprised", "polite and helpful").
+- Include 6 questions with 3 options each (A, B, C) testing detail comprehension, numbers/times, intentions, and conclusions — with exactly one unambiguously correct option (correctIndex: 0, 1, or 2).
+- Return strictly valid JSON matching the schema.`;
+}

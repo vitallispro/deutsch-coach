@@ -186,3 +186,25 @@ export interface TutorChatMessage {
   role: 'user' | 'tutor';
   text: string;
 }
+
+export interface HoerenDialogueTurn {
+  speaker: 'A' | 'B';
+  speakerName: string;
+  textDe: string;
+  style?: string;
+}
+
+export interface GeneratedHoerenTest {
+  id: string;
+  examFormat: ExamFormat;
+  title: string;
+  instructions: string;
+  timeLimitMinutes: number;
+  speakerAName: string;
+  speakerBName: string;
+  dialogue: HoerenDialogueTurn[];
+  questions: ExamMcqQuestion[];
+  audioBase64?: string;
+  audioMimeType?: string;
+  ttsModelUsed?: string;
+}

@@ -7,6 +7,7 @@ import {
   Dna,
   FileEdit,
   GraduationCap,
+  Headphones,
   Loader2,
   Mic,
   Play,
@@ -14,6 +15,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import { EXAM_FORMATS } from '../../shared/b1Exams.ts';
@@ -22,6 +24,7 @@ import type {
   FehlerDrillItem,
   FehlerEntry,
   GeneratedExamTest,
+  GeneratedHoerenTest,
   TutorLessonContext,
   UiLang,
   WritingEvaluationReport,
@@ -31,8 +34,10 @@ import {
   requestExamMcqTest,
   requestFehlerDrills,
   requestGradeWriting,
+  requestHoerenTest,
   requestWritingTask,
 } from '../lib/api.ts';
+import { speakGermanText } from '../lib/vocabStore.ts';
 import {
   deleteFehlerEntry,
   getTopWeakCategories,
@@ -43,7 +48,7 @@ import {
 } from '../lib/fehlerStore.ts';
 import { t } from '../lib/i18n.ts';
 
-type ExamSubTab = 'lesen' | 'sprachbausteine' | 'schreiben' | 'fehler';
+type ExamSubTab = 'hoeren' | 'lesen' | 'sprachbausteine' | 'schreiben' | 'fehler';
 
 interface ExamCenterViewProps {
   uiLang: UiLang;
@@ -98,6 +103,14 @@ export function ExamCenterView({
   const [subTab, setSubTab] = useState<ExamSubTab>('schreiben');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Hören (2-speaker Gemini 3.8 Flash TTS) state
+  const [hoerenLoading, setHoerenLoading] = useState(false);
+  const [hoerenTest, setHoerenTest] = useState<GeneratedHoerenTest | null>(null);
+  const [hoerenAnswers, setHoerenAnswers] = useState<Record<string, number>>({});
+  const [hoerenSubmitted, setHoerenSubmitted] = useState(false);
+  const [showHoerenTranscript, setShowHoerenTranscript] = useState(false);
+  const [hoerenPlaybackRate, setHoerenPlaybackRate] = useState<number>(1);
+
   // MCQ (Lesen / Sprachbausteine) state
   const [mcqLoading, setMcqLoading] = useState(false);
   const [mcqTest, setMcqTest] = useState<GeneratedExamTest | null>(null);
@@ -150,6 +163,22 @@ export function ExamCenterView({
       return;
     }
     setErrorMsg(msg);
+  };
+
+  const handleGenerateHoeren = async () => {
+    setErrorMsg(null);
+    setHoerenLoading(true);
+    setHoerenSubmitted(false);
+    setHoerenAnswers({});
+    setShowHoerenTranscript(false);
+    try {
+      const test = await requestHoerenTest({ examFormat, uiLang });
+      setHoerenTest(test);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setHoerenLoading(false);
+    }
   };
 
   const handleGenerateMcq = async (skillType: 'lesen' | 'sprachbausteine') => {
@@ -250,6 +279,17 @@ export function ExamCenterView({
     [writingDraft],
   );
 
+  const hoerenScore = useMemo(() => {
+    if (!hoerenTest || !hoerenSubmitted) return null;
+    const total = hoerenTest.questions.length;
+    const correct = hoerenTest.questions.reduce(
+      (acc, q) => acc + (hoerenAnswers[q.id] === q.correctIndex ? 1 : 0),
+      0,
+    );
+    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    return { correct, total, pct, passed: pct >= 60 };
+  }, [hoerenTest, hoerenSubmitted, hoerenAnswers]);
+
   const mcqScore = useMemo(() => {
     if (!mcqTest || !mcqSubmitted) return null;
     const total = mcqTest.questions.length;
@@ -294,6 +334,8 @@ export function ExamCenterView({
                   setExamFormat(fmt);
                   setMcqTest(null);
                   setMcqSubmitted(false);
+                  setHoerenTest(null);
+                  setHoerenSubmitted(false);
                   setWritingTask(null);
                   setWritingReport(null);
                 }}
@@ -346,6 +388,14 @@ export function ExamCenterView({
       <div className="nav-tabs" style={{ marginBottom: 14 }}>
         <button
           type="button"
+          className={`nav-tab ${subTab === 'hoeren' ? 'active' : ''}`}
+          onClick={() => setSubTab('hoeren')}
+        >
+          <Headphones size={15} />
+          Hören
+        </button>
+        <button
+          type="button"
           className={`nav-tab ${subTab === 'schreiben' ? 'active' : ''}`}
           onClick={() => setSubTab('schreiben')}
         >
@@ -377,6 +427,295 @@ export function ExamCenterView({
           FehlerDNA ({dueFehler.length})
         </button>
       </div>
+
+      {/* HÖREN TAB (2-Speaker Gemini 3.8 Flash TTS) */}
+      {subTab === 'hoeren' && (
+        <div className="card">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <div>
+              <p className="section-label" style={{ marginBottom: 4 }}>
+                {formatInfo.label} · Hörverstehen (2 живі голоси)
+              </p>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                {isUk
+                  ? 'Аудіодіалог двох носіїв (Gemini 3.8 Flash TTS) + 6 питань як на реальному іспиті B1'
+                  : 'Аудиодиалог двух носителей (Gemini 3.8 Flash TTS) + 6 вопросов как на реальном экзамене B1'}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="pill-btn active"
+              disabled={hoerenLoading}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px' }}
+              onClick={() => void handleGenerateHoeren()}
+            >
+              {hoerenLoading ? <Loader2 size={15} className="spin-icon" /> : <Headphones size={15} />}
+              {hoerenLoading
+                ? isUk
+                  ? 'Генеруємо діалог і аудіо...'
+                  : 'Генерируем диалог и аудио...'
+                : hoerenTest
+                  ? isUk
+                    ? 'Новий аудіотест'
+                    : 'Новый аудиотест'
+                  : isUk
+                    ? 'Згенерувати аудіотест'
+                    : 'Сгенерировать аудиотест'}
+            </button>
+          </div>
+
+          {hoerenTest && (
+            <>
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  marginBottom: 14,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    marginBottom: 8,
+                  }}
+                >
+                  <strong style={{ fontSize: 15.5 }}>{hoerenTest.title}</strong>
+                  <span className="level-tag">
+                    {hoerenTest.speakerAName} &amp; {hoerenTest.speakerBName}
+                  </span>
+                </div>
+                <p style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--text-muted)' }}>
+                  {hoerenTest.instructions}
+                </p>
+
+                {hoerenTest.audioBase64 ? (
+                  <div>
+                    <audio
+                      key={hoerenTest.id}
+                      controls
+                      style={{ width: '100%', marginBottom: 8 }}
+                      src={`data:${hoerenTest.audioMimeType || 'audio/wav'};base64,${hoerenTest.audioBase64}`}
+                      onLoadedMetadata={(e) => {
+                        e.currentTarget.playbackRate = hoerenPlaybackRate;
+                      }}
+                      ref={(el) => {
+                        if (el) el.playbackRate = hoerenPlaybackRate;
+                      }}
+                    />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div className="lang-toggle">
+                        {[0.85, 1, 1.15].map((rate) => (
+                          <button
+                            key={rate}
+                            type="button"
+                            className={hoerenPlaybackRate === rate ? 'active' : ''}
+                            onClick={() => setHoerenPlaybackRate(rate)}
+                          >
+                            {rate}x
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ height: 30, fontSize: 12.5 }}
+                        onClick={() => setShowHoerenTranscript((v) => !v)}
+                      >
+                        {showHoerenTranscript
+                          ? isUk
+                            ? 'Сховати транскрипт'
+                            : 'Скрыть транскрипт'
+                          : isUk
+                            ? 'Показати транскрипт'
+                            : 'Показать транскрипт'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="pill-btn active"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px' }}
+                      onClick={() =>
+                        speakGermanText(hoerenTest.dialogue.map((d) => d.textDe).join(' '))
+                      }
+                    >
+                      <Volume2 size={15} />
+                      {isUk ? 'Озвучити діалог (TTS пристрою)' : 'Озвучить диалог (TTS устройства)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 32, fontSize: 12.5 }}
+                      onClick={() => setShowHoerenTranscript((v) => !v)}
+                    >
+                      {showHoerenTranscript
+                        ? isUk
+                          ? 'Сховати транскрипт'
+                          : 'Скрыть транскрипт'
+                        : isUk
+                          ? 'Показати транскрипт'
+                          : 'Показать транскрипт'}
+                    </button>
+                  </div>
+                )}
+
+                {showHoerenTranscript && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      paddingTop: 10,
+                      borderTop: '1px solid var(--border)',
+                      display: 'grid',
+                      gap: 6,
+                      fontSize: 13.5,
+                    }}
+                  >
+                    {hoerenTest.dialogue.map((turn, idx) => (
+                      <div key={idx}>
+                        <strong style={{ color: turn.speaker === 'A' ? 'var(--accent)' : 'var(--amber)' }}>
+                          {turn.speakerName}:
+                        </strong>{' '}
+                        {turn.textDe}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gap: 12 }}>
+                {hoerenTest.questions.map((q, qIdx) => {
+                  const picked = hoerenAnswers[q.id];
+                  const isCorrect = picked === q.correctIndex;
+                  return (
+                    <div
+                      key={q.id}
+                      style={{
+                        padding: 12,
+                        borderRadius: 12,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>
+                        {qIdx + 1}. {q.prompt}
+                      </div>
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        {q.options.map((opt, optIdx) => {
+                          const selected = picked === optIdx;
+                          let bg = 'var(--bg)';
+                          let borderColor = 'var(--border)';
+                          if (hoerenSubmitted) {
+                            if (optIdx === q.correctIndex) {
+                              bg = 'var(--accent-soft)';
+                              borderColor = 'var(--accent)';
+                            } else if (selected && !isCorrect) {
+                              bg = 'var(--danger-soft)';
+                              borderColor = 'var(--danger)';
+                            }
+                          } else if (selected) {
+                            bg = 'var(--accent-soft)';
+                            borderColor = 'var(--accent)';
+                          }
+                          return (
+                            <button
+                              key={optIdx}
+                              type="button"
+                              disabled={hoerenSubmitted}
+                              onClick={() =>
+                                setHoerenAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
+                              }
+                              style={{
+                                textAlign: 'left',
+                                padding: '9px 12px',
+                                borderRadius: 9,
+                                border: `1.5px solid ${borderColor}`,
+                                background: bg,
+                                color: 'var(--text)',
+                                cursor: hoerenSubmitted ? 'default' : 'pointer',
+                                fontSize: 13.5,
+                                fontWeight: selected ? 600 : 400,
+                              }}
+                            >
+                              {String.fromCharCode(65 + optIdx)}) {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {hoerenSubmitted && (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            fontSize: 12.5,
+                            color: isCorrect ? 'var(--accent)' : 'var(--danger)',
+                          }}
+                        >
+                          {isCorrect ? '✓ ' : '✗ '}
+                          {q.explanation}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!hoerenSubmitted ? (
+                <button
+                  type="button"
+                  className="primary-cta"
+                  style={{ marginTop: 16 }}
+                  onClick={() => {
+                    setHoerenSubmitted(true);
+                    setShowHoerenTranscript(true);
+                  }}
+                >
+                  <GraduationCap size={18} />
+                  {isUk ? 'Перевірити відповіді' : 'Проверить ответы'}
+                </button>
+              ) : (
+                hoerenScore && (
+                  <div
+                    style={{
+                      marginTop: 16,
+                      padding: 14,
+                      borderRadius: 12,
+                      background: hoerenScore.passed ? 'var(--accent-soft)' : 'var(--danger-soft)',
+                      fontWeight: 700,
+                      color: hoerenScore.passed ? 'var(--accent)' : 'var(--danger)',
+                    }}
+                  >
+                    {isUk ? 'Результат' : 'Результат'}: {hoerenScore.correct} / {hoerenScore.total} (
+                    {hoerenScore.pct}%) —{' '}
+                    {hoerenScore.passed
+                      ? isUk
+                        ? 'Складено (≥60%)'
+                        : 'Сдано (≥60%)'
+                      : isUk
+                        ? 'Потрібно ≥60%'
+                        : 'Нужно ≥60%'}
+                  </div>
+                )
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* SCHREIBEN TAB */}
       {subTab === 'schreiben' && (
