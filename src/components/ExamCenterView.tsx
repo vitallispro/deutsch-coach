@@ -109,6 +109,7 @@ export function ExamCenterView({
   const [hoerenAudioLoading, setHoerenAudioLoading] = useState(false);
   const [hoerenAudioError, setHoerenAudioError] = useState<string | null>(null);
   const [hoerenTest, setHoerenTest] = useState<GeneratedHoerenTest | null>(null);
+  const [hoerenAudioUrl, setHoerenAudioUrl] = useState<string | null>(null);
   const [hoerenAnswers, setHoerenAnswers] = useState<Record<string, number>>({});
   const [hoerenSubmitted, setHoerenSubmitted] = useState(false);
   const [showHoerenTranscript, setShowHoerenTranscript] = useState(false);
@@ -140,6 +141,30 @@ export function ExamCenterView({
   const dueFehler = useMemo(() => listDueFehler(fehlerEntries), [fehlerEntries]);
   const weakCategories = useMemo(() => getTopWeakCategories(fehlerEntries, 3), [fehlerEntries]);
 
+  // Convert base64 WAV audio into a clean Blob URL (reliable & fast on Android WebView)
+  useEffect(() => {
+    const b64 = hoerenTest?.audioBase64;
+    if (!b64) {
+      setHoerenAudioUrl(null);
+      return;
+    }
+    try {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: hoerenTest?.audioMimeType || 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      setHoerenAudioUrl(url);
+      return () => {
+        URL.revokeObjectURL(url);
+      };
+    } catch {
+      setHoerenAudioUrl(null);
+    }
+  }, [hoerenTest?.id, hoerenTest?.audioBase64, hoerenTest?.audioMimeType]);
+
   // Countdown timer for active MCQ test
   useEffect(() => {
     if (!mcqTest || mcqSubmitted || mcqRemainingSec <= 0) return;
@@ -168,6 +193,36 @@ export function ExamCenterView({
     setErrorMsg(msg);
   };
 
+  const synthesizeAudioForTest = async (target: GeneratedHoerenTest) => {
+    setHoerenAudioLoading(true);
+    setHoerenAudioError(null);
+    try {
+      const audio = await requestHoerenAudio({
+        speakerAName: target.speakerAName,
+        speakerBName: target.speakerBName,
+        dialogue: target.dialogue,
+      });
+      if (audio?.audioBase64) {
+        setHoerenTest((prev) =>
+          prev && prev.id === target.id
+            ? {
+                ...prev,
+                audioBase64: audio.audioBase64,
+                audioMimeType: audio.audioMimeType,
+                ttsModelUsed: audio.ttsModelUsed,
+              }
+            : prev,
+        );
+      } else if (audio?.error) {
+        setHoerenAudioError(audio.error);
+      }
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setHoerenAudioLoading(false);
+    }
+  };
+
   const handleGenerateHoeren = async () => {
     setErrorMsg(null);
     setHoerenLoading(true);
@@ -183,26 +238,7 @@ export function ExamCenterView({
       setHoerenLoading(false);
 
       // Stage 2: synthesize 2-speaker German audio in background
-      setHoerenAudioLoading(true);
-      const audio = await requestHoerenAudio({
-        speakerAName: scriptTest.speakerAName,
-        speakerBName: scriptTest.speakerBName,
-        dialogue: scriptTest.dialogue,
-      });
-      if (audio?.audioBase64) {
-        setHoerenTest((prev) =>
-          prev && prev.id === scriptTest.id
-            ? {
-                ...prev,
-                audioBase64: audio.audioBase64,
-                audioMimeType: audio.audioMimeType,
-                ttsModelUsed: audio.ttsModelUsed,
-              }
-            : prev,
-        );
-      } else if (audio?.error) {
-        setHoerenAudioError(audio.error);
-      }
+      await synthesizeAudioForTest(scriptTest);
     } catch (err) {
       handleError(err);
     } finally {
@@ -477,8 +513,8 @@ export function ExamCenterView({
               </p>
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
                 {isUk
-                  ? 'Аудіодіалог двох носіїв (Gemini 3.8 Flash TTS) + 6 питань як на реальному іспиті B1'
-                  : 'Аудиодиалог двух носителей (Gemini 3.8 Flash TTS) + 6 вопросов как на реальном экзамене B1'}
+                  ? 'Аудіодіалог двох носіїв (Gemini 3.8 Flash TTS) + 5 питань як на реальному іспиті B1'
+                  : 'Аудиодиалог двух носителей (Gemini 3.8 Flash TTS) + 5 вопросов как на реальном экзамене B1'}
               </div>
             </div>
             <button
@@ -552,13 +588,13 @@ export function ExamCenterView({
                       ? 'Озвучуємо діалог на 2 голоси (10–20 сек) — поки що прочитай питання нижче!'
                       : 'Озвучиваем диалог на 2 голоса (10–20 сек) — пока прочитай вопросы ниже!'}
                   </div>
-                ) : hoerenTest.audioBase64 ? (
+                ) : hoerenAudioUrl ? (
                   <div>
                     <audio
-                      key={hoerenTest.id}
+                      key={hoerenAudioUrl}
                       controls
                       style={{ width: '100%', marginBottom: 8 }}
-                      src={`data:${hoerenTest.audioMimeType || 'audio/wav'};base64,${hoerenTest.audioBase64}`}
+                      src={hoerenAudioUrl}
                       onLoadedMetadata={(e) => {
                         e.currentTarget.playbackRate = hoerenPlaybackRate;
                       }}
@@ -607,12 +643,21 @@ export function ExamCenterView({
                       type="button"
                       className="pill-btn active"
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px' }}
+                      onClick={() => void synthesizeAudioForTest(hoerenTest)}
+                    >
+                      <RefreshCw size={15} />
+                      {isUk ? 'Повторити озвучку Gemini' : 'Повторить озвучку Gemini'}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 32, fontSize: 12.5 }}
                       onClick={() =>
                         speakGermanText(hoerenTest.dialogue.map((d) => d.textDe).join(' '))
                       }
                     >
-                      <Volume2 size={15} />
-                      {isUk ? 'Озвучити діалог (TTS пристрою)' : 'Озвучить диалог (TTS устройства)'}
+                      <Volume2 size={14} />
+                      {isUk ? 'TTS пристрою' : 'TTS устройства'}
                     </button>
                     <button
                       type="button"

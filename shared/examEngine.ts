@@ -435,7 +435,7 @@ function extractAudioBlock(node: unknown): { data: string; mimeType: string } | 
   if (rec.type === 'audio' && typeof rec.data === 'string' && rec.data.length > 100) {
     return {
       data: rec.data,
-      mimeType: typeof rec.mime_type === 'string' && rec.mime_type ? rec.mime_type : 'audio/mp3',
+      mimeType: typeof rec.mime_type === 'string' && rec.mime_type ? rec.mime_type : 'audio/wav',
     };
   }
   if (
@@ -446,7 +446,7 @@ function extractAudioBlock(node: unknown): { data: string; mimeType: string } | 
     const oa = rec.output_audio as Record<string, unknown>;
     return {
       data: oa.data as string,
-      mimeType: typeof oa.mime_type === 'string' && oa.mime_type ? oa.mime_type : 'audio/mp3',
+      mimeType: typeof oa.mime_type === 'string' && oa.mime_type ? oa.mime_type : 'audio/wav',
     };
   }
   for (const key of ['steps', 'outputs', 'content', 'parts']) {
@@ -500,11 +500,7 @@ export async function synthesizeHoerenAudioWithGemini(params: {
               content: contentItems,
             },
           ],
-          response_format: {
-            type: 'audio',
-            mime_type: 'audio/mp3',
-            delivery: 'inline',
-          },
+          response_format: { type: 'audio' },
           generation_config: {
             speech_config: {
               speakers: [
