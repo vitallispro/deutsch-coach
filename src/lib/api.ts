@@ -6,6 +6,7 @@ import type {
   FehlerEntry,
   GeneratedExamTest,
   GeneratedHoerenTest,
+  HoerenDialogueTurn,
   PronunciationCheckResult,
   SavedSession,
   SessionReviewReport,
@@ -20,11 +21,13 @@ import type {
 import {
   generateExamMcqTestWithGemini,
   generateFehlerDrillsWithGemini,
+  generateHoerenScriptWithGemini,
   generateHoerenTestWithGemini,
   generateTutorLessonWithGemini,
   generateWritingTaskWithGemini,
   gradeWritingWithGemini,
   replyTutorChatWithGemini,
+  synthesizeHoerenAudioWithGemini,
 } from '../../shared/examEngine.ts';
 import {
   DEFAULT_LIVE_MODEL,
@@ -433,4 +436,55 @@ export async function requestHoerenTest(payload: {
     throw new Error(data.error || 'Hoeren generation error');
   }
   return data.test as GeneratedHoerenTest;
+}
+
+export async function requestHoerenScript(payload: {
+  examFormat: ExamFormat;
+  uiLang: UiLang;
+}): Promise<GeneratedHoerenTest> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return generateHoerenScriptWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/hoeren-script', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return generateHoerenScriptWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Hoeren script error');
+  }
+  return data.test as GeneratedHoerenTest;
+}
+
+export async function requestHoerenAudio(payload: {
+  speakerAName: string;
+  speakerBName: string;
+  dialogue: HoerenDialogueTurn[];
+}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string } | null> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return synthesizeHoerenAudioWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/hoeren-audio', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return synthesizeHoerenAudioWithGemini({ ...payload, apiKey: localKey });
+    return null;
+  }
+  return (data.audio || null) as {
+    audioBase64: string;
+    audioMimeType: string;
+    ttsModelUsed: string;
+  } | null;
 }

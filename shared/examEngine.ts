@@ -422,13 +422,14 @@ Write your helpful tutor reply directly (plain readable text, short paragraphs o
   throw lastError instanceof Error ? lastError : new Error('Tutor chat failed.');
 }
 
-async function synthesizeMultiSpeakerGermanTts(params: {
+export async function synthesizeHoerenAudioWithGemini(params: {
   apiKey: string;
   speakerAName: string;
   speakerBName: string;
   dialogue: HoerenDialogueTurn[];
 }): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string } | null> {
-  const ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+  // Put fast low-latency lite TTS first, studio flash TTS as fallback
+  const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
   const contentItems = params.dialogue.map((turn) => ({
     type: 'text',
     text: turn.textDe,
@@ -443,12 +444,15 @@ async function synthesizeMultiSpeakerGermanTts(params: {
 
   for (const ttsModel of ttsModels) {
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
       const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
           'x-goog-api-key': params.apiKey,
           'Content-Type': 'application/json',
         },
+        signal: controller.signal,
         body: JSON.stringify({
           model: ttsModel,
           input: [
@@ -467,7 +471,7 @@ async function synthesizeMultiSpeakerGermanTts(params: {
             },
           },
         }),
-      });
+      }).finally(() => clearTimeout(timeoutId));
 
       if (!res.ok) {
         continue;
@@ -494,13 +498,13 @@ async function synthesizeMultiSpeakerGermanTts(params: {
         };
       }
     } catch {
-      // try next fallback TTS model
+      // timeout or network error -> try next fallback TTS model
     }
   }
   return null;
 }
 
-export async function generateHoerenTestWithGemini(params: {
+export async function generateHoerenScriptWithGemini(params: {
   apiKey: string;
   examFormat: ExamFormat;
   uiLang: UiLang;
@@ -555,22 +559,17 @@ export async function generateHoerenTestWithGemini(params: {
 
   const speakerAName = data.speakerAName?.trim() || 'Anna';
   const speakerBName = data.speakerBName?.trim() || 'Markus';
-  const dialogue: HoerenDialogueTurn[] = (data.dialogue || []).map((t, idx) => {
-    const spk: 'A' | 'B' = t.speaker === 'B' || idx % 2 === 1 ? 'B' : 'A';
-    return {
-      speaker: spk,
-      speakerName: t.speakerName?.trim() || (spk === 'A' ? speakerAName : speakerBName),
-      textDe: t.textDe?.trim() || '',
-      style: t.style?.trim(),
-    };
-  }).filter((t) => t.textDe.length > 0);
-
-  const audio = await synthesizeMultiSpeakerGermanTts({
-    apiKey: params.apiKey,
-    speakerAName,
-    speakerBName,
-    dialogue,
-  });
+  const dialogue: HoerenDialogueTurn[] = (data.dialogue || [])
+    .map((t, idx) => {
+      const spk: 'A' | 'B' = t.speaker === 'B' || idx % 2 === 1 ? 'B' : 'A';
+      return {
+        speaker: spk,
+        speakerName: t.speakerName?.trim() || (spk === 'A' ? speakerAName : speakerBName),
+        textDe: t.textDe?.trim() || '',
+        style: t.style?.trim(),
+      };
+    })
+    .filter((t) => t.textDe.length > 0);
 
   return {
     id: `hoeren_${params.examFormat}_${Date.now()}`,
@@ -586,6 +585,23 @@ export async function generateHoerenTestWithGemini(params: {
       id: q.id || `hq_${idx + 1}`,
       correctIndex: Math.max(0, Math.min((q.options?.length || 1) - 1, Number(q.correctIndex) || 0)),
     })),
+  };
+}
+
+export async function generateHoerenTestWithGemini(params: {
+  apiKey: string;
+  examFormat: ExamFormat;
+  uiLang: UiLang;
+}): Promise<GeneratedHoerenTest> {
+  const script = await generateHoerenScriptWithGemini(params);
+  const audio = await synthesizeHoerenAudioWithGemini({
+    apiKey: params.apiKey,
+    speakerAName: script.speakerAName,
+    speakerBName: script.speakerBName,
+    dialogue: script.dialogue,
+  });
+  return {
+    ...script,
     audioBase64: audio?.audioBase64,
     audioMimeType: audio?.audioMimeType,
     ttsModelUsed: audio?.ttsModelUsed,

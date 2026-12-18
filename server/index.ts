@@ -19,11 +19,13 @@ import type {
 import {
   generateExamMcqTestWithGemini,
   generateFehlerDrillsWithGemini,
+  generateHoerenScriptWithGemini,
   generateHoerenTestWithGemini,
   generateTutorLessonWithGemini,
   generateWritingTaskWithGemini,
   gradeWritingWithGemini,
   replyTutorChatWithGemini,
+  synthesizeHoerenAudioWithGemini,
 } from '../shared/examEngine.ts';
 import {
   checkPronunciationServerSide,
@@ -444,6 +446,53 @@ app.post('/api/exam/generate-hoeren', async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Помилка генерації Hörverstehen.';
     console.error('[exam/generate-hoeren error]', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/exam/hoeren-script', async (req, res) => {
+  const cfg = readEnvConfig();
+  if (!cfg.apiKey) {
+    res.status(400).json({ error: 'GEMINI_API_KEY не налаштований у файлі .env.' });
+    return;
+  }
+  const { examFormat, uiLang } = req.body as { examFormat: ExamFormat; uiLang: UiLang };
+  try {
+    const test = await generateHoerenScriptWithGemini({
+      apiKey: cfg.apiKey,
+      examFormat: examFormat || 'telc-b1',
+      uiLang: uiLang === 'ru' ? 'ru' : 'uk',
+    });
+    res.json({ test });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Помилка генерації сценарію Hörverstehen.';
+    console.error('[exam/hoeren-script error]', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/exam/hoeren-audio', async (req, res) => {
+  const cfg = readEnvConfig();
+  if (!cfg.apiKey) {
+    res.status(400).json({ error: 'GEMINI_API_KEY не налаштований у файлі .env.' });
+    return;
+  }
+  const { speakerAName, speakerBName, dialogue } = req.body as {
+    speakerAName: string;
+    speakerBName: string;
+    dialogue: Array<{ speaker: 'A' | 'B'; speakerName: string; textDe: string; style?: string }>;
+  };
+  try {
+    const audio = await synthesizeHoerenAudioWithGemini({
+      apiKey: cfg.apiKey,
+      speakerAName: speakerAName || 'Anna',
+      speakerBName: speakerBName || 'Markus',
+      dialogue: Array.isArray(dialogue) ? dialogue : [],
+    });
+    res.json({ audio });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Помилка синтезу аудіо.';
+    console.error('[exam/hoeren-audio error]', err);
     res.status(500).json({ error: message });
   }
 });

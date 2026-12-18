@@ -34,7 +34,8 @@ import {
   requestExamMcqTest,
   requestFehlerDrills,
   requestGradeWriting,
-  requestHoerenTest,
+  requestHoerenAudio,
+  requestHoerenScript,
   requestWritingTask,
 } from '../lib/api.ts';
 import { speakGermanText } from '../lib/vocabStore.ts';
@@ -105,6 +106,7 @@ export function ExamCenterView({
 
   // Hören (2-speaker Gemini 3.8 Flash TTS) state
   const [hoerenLoading, setHoerenLoading] = useState(false);
+  const [hoerenAudioLoading, setHoerenAudioLoading] = useState(false);
   const [hoerenTest, setHoerenTest] = useState<GeneratedHoerenTest | null>(null);
   const [hoerenAnswers, setHoerenAnswers] = useState<Record<string, number>>({});
   const [hoerenSubmitted, setHoerenSubmitted] = useState(false);
@@ -168,16 +170,40 @@ export function ExamCenterView({
   const handleGenerateHoeren = async () => {
     setErrorMsg(null);
     setHoerenLoading(true);
+    setHoerenAudioLoading(false);
     setHoerenSubmitted(false);
     setHoerenAnswers({});
     setShowHoerenTranscript(false);
     try {
-      const test = await requestHoerenTest({ examFormat, uiLang });
-      setHoerenTest(test);
+      // Stage 1: fast script + 5 questions (shows immediately so learner can read questions first!)
+      const scriptTest = await requestHoerenScript({ examFormat, uiLang });
+      setHoerenTest(scriptTest);
+      setHoerenLoading(false);
+
+      // Stage 2: synthesize 2-speaker German audio in background with 25s timeout
+      setHoerenAudioLoading(true);
+      const audio = await requestHoerenAudio({
+        speakerAName: scriptTest.speakerAName,
+        speakerBName: scriptTest.speakerBName,
+        dialogue: scriptTest.dialogue,
+      });
+      if (audio) {
+        setHoerenTest((prev) =>
+          prev && prev.id === scriptTest.id
+            ? {
+                ...prev,
+                audioBase64: audio.audioBase64,
+                audioMimeType: audio.audioMimeType,
+                ttsModelUsed: audio.ttsModelUsed,
+              }
+            : prev,
+        );
+      }
     } catch (err) {
       handleError(err);
     } finally {
       setHoerenLoading(false);
+      setHoerenAudioLoading(false);
     }
   };
 
@@ -503,7 +529,26 @@ export function ExamCenterView({
                   {hoerenTest.instructions}
                 </p>
 
-                {hoerenTest.audioBase64 ? (
+                {hoerenAudioLoading ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                      fontSize: 13.5,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Loader2 size={16} className="spin-icon" />
+                    {isUk
+                      ? 'Озвучуємо діалог на 2 голоси (10–20 сек) — поки що прочитай питання нижче!'
+                      : 'Озвучиваем диалог на 2 голоса (10–20 сек) — пока прочитай вопросы ниже!'}
+                  </div>
+                ) : hoerenTest.audioBase64 ? (
                   <div>
                     <audio
                       key={hoerenTest.id}
