@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Brain,
   CheckCircle2,
   CheckSquare,
   Circle,
@@ -20,9 +21,12 @@ import {
   addManualVocab,
   deleteVocabEntry,
   inferVocabKind,
+  listDueVocab,
+  reviewVocabSm2,
   speakGermanText,
   toggleVocabMastered,
   type PersonalVocabEntry,
+  type Sm2Quality,
   type VocabKind,
 } from '../lib/vocabStore.ts';
 
@@ -54,6 +58,8 @@ export function VocabBookView({
   const [newGerman, setNewGerman] = useState('');
   const [newTranslation, setNewTranslation] = useState('');
   const [newExample, setNewExample] = useState('');
+  const [sm2Active, setSm2Active] = useState(false);
+  const [sm2Revealed, setSm2Revealed] = useState(false);
 
   // Blind verbatim pronunciation check state
   const [recordingCardId, setRecordingCardId] = useState<string | null>(null);
@@ -150,6 +156,15 @@ export function VocabBookView({
 
   const learningCount = useMemo(() => entries.filter((e) => !e.mastered).length, [entries]);
   const masteredCount = entries.length - learningCount;
+  const dueEntries = useMemo(() => listDueVocab(entries), [entries]);
+  const currentSm2Card = dueEntries[0] || null;
+
+  const handleSm2Rate = (quality: Sm2Quality) => {
+    if (!currentSm2Card) return;
+    const next = reviewVocabSm2(currentSm2Card.id, quality);
+    onEntriesChange(next);
+    setSm2Revealed(false);
+  };
   const phrasesCount = useMemo(
     () => entries.filter((e) => inferVocabKind(e) === 'phrase').length,
     [entries],
@@ -239,6 +254,22 @@ export function VocabBookView({
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {dueEntries.length > 0 && (
+              <button
+                type="button"
+                className={`icon-btn ${sm2Active ? 'warn' : ''}`}
+                style={{ fontWeight: 600 }}
+                onClick={() => {
+                  setSm2Active((v) => !v);
+                  setSm2Revealed(false);
+                }}
+              >
+                <Brain size={15} />
+                {uiLang === 'uk'
+                  ? `SM-2 повтор (${dueEntries.length})`
+                  : `SM-2 повтор (${dueEntries.length})`}
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn"
@@ -262,6 +293,155 @@ export function VocabBookView({
             )}
           </div>
         </div>
+
+        {sm2Active && (
+          <div
+            style={{
+              padding: 16,
+              marginBottom: 14,
+              borderRadius: 14,
+              border: '1.5px solid var(--accent)',
+              background: 'var(--accent-soft)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: 10,
+              }}
+            >
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent)' }}>
+                {uiLang === 'uk'
+                  ? `Інтервальне повторення SM-2 · залишилось ${dueEntries.length}`
+                  : `Интервальное повторение SM-2 · осталось ${dueEntries.length}`}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ height: 28, fontSize: 12 }}
+                onClick={() => setSm2Active(false)}
+              >
+                {dict.closeBtn}
+              </button>
+            </div>
+
+            {!currentSm2Card ? (
+              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--accent)' }}>
+                {uiLang === 'uk'
+                  ? 'Усі картки на сьогодні повторено! Чудова робота.'
+                  : 'Все карточки на сегодня повторены! Отличная работа.'}
+              </div>
+            ) : (
+              <div
+                style={{
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 12,
+                  padding: 16,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  {uiLang === 'uk' ? 'Пригадай німецькою:' : 'Вспомни по-немецки:'}
+                </div>
+                <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>
+                  {currentSm2Card.translation || currentSm2Card.german}
+                </div>
+
+                {!sm2Revealed ? (
+                  <button
+                    type="button"
+                    className="pill-btn active"
+                    style={{ width: '100%', padding: '10px 14px', fontSize: 14 }}
+                    onClick={() => {
+                      setSm2Revealed(true);
+                      speakGermanText(currentSm2Card.german);
+                    }}
+                  >
+                    {uiLang === 'uk' ? 'Показати відповідь і озвучити' : 'Показать ответ и озвучить'}
+                  </button>
+                ) : (
+                  <div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        background: 'var(--bg)',
+                        marginBottom: 10,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--accent)' }}>
+                          {currentSm2Card.german}
+                        </div>
+                        {currentSm2Card.example && (
+                          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
+                            {currentSm2Card.example}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => speakGermanText(currentSm2Card.german)}
+                        aria-label={dict.vocabListen}
+                      >
+                        <Volume2 size={16} />
+                      </button>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                        gap: 6,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ color: 'var(--danger)', borderColor: '#fca5a5', fontSize: 12.5 }}
+                        onClick={() => handleSm2Rate(0)}
+                      >
+                        {uiLang === 'uk' ? 'Знову (1д)' : 'Снова (1д)'}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ color: 'var(--amber)', borderColor: '#fcd34d', fontSize: 12.5 }}
+                        onClick={() => handleSm2Rate(3)}
+                      >
+                        {uiLang === 'uk' ? 'Важко' : 'Трудно'}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ color: 'var(--accent)', borderColor: 'var(--accent)', fontWeight: 600, fontSize: 12.5 }}
+                        onClick={() => handleSm2Rate(4)}
+                      >
+                        {uiLang === 'uk' ? 'Добре' : 'Хорошо'}
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-btn active"
+                        style={{ height: 36, padding: '0 8px', fontSize: 12.5 }}
+                        onClick={() => handleSm2Rate(5)}
+                      >
+                        {uiLang === 'uk' ? 'Легко' : 'Легко'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {entries.length > 0 && (
           <div

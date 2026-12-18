@@ -1,12 +1,29 @@
 import type {
   CefrLevel,
   CoachMode,
+  ExamFormat,
+  FehlerDrillItem,
+  FehlerEntry,
+  GeneratedExamTest,
   PronunciationCheckResult,
   SavedSession,
   SessionReviewReport,
   TranscriptEntry,
+  TutorChatMessage,
+  TutorLessonContext,
+  TutorMiniLesson,
   UiLang,
+  WritingEvaluationReport,
+  WritingPromptTask,
 } from '../../shared/types.ts';
+import {
+  generateExamMcqTestWithGemini,
+  generateFehlerDrillsWithGemini,
+  generateTutorLessonWithGemini,
+  generateWritingTaskWithGemini,
+  gradeWritingWithGemini,
+  replyTutorChatWithGemini,
+} from '../../shared/examEngine.ts';
 import {
   DEFAULT_LIVE_MODEL,
   DEFAULT_REVIEW_MODEL,
@@ -247,4 +264,148 @@ export async function deleteSessionApi(id: string): Promise<void> {
     return;
   }
   await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function requestExamMcqTest(payload: {
+  examFormat: ExamFormat;
+  skillType: 'lesen' | 'sprachbausteine';
+  uiLang: UiLang;
+  weakCategories?: string[];
+}): Promise<GeneratedExamTest> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return generateExamMcqTestWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/generate-mcq', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return generateExamMcqTestWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Exam generation error');
+  }
+  return data.test as GeneratedExamTest;
+}
+
+export async function requestWritingTask(payload: {
+  examFormat: ExamFormat;
+  uiLang: UiLang;
+}): Promise<WritingPromptTask> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return generateWritingTaskWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/generate-writing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return generateWritingTaskWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Writing task error');
+  }
+  return data.task as WritingPromptTask;
+}
+
+export async function requestGradeWriting(payload: {
+  task: WritingPromptTask;
+  submissionText: string;
+  uiLang: UiLang;
+}): Promise<WritingEvaluationReport> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return gradeWritingWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/grade-writing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return gradeWritingWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Writing grading error');
+  }
+  return data.report as WritingEvaluationReport;
+}
+
+export async function requestFehlerDrills(payload: {
+  entries: FehlerEntry[];
+  uiLang: UiLang;
+}): Promise<FehlerDrillItem[]> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return generateFehlerDrillsWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/fehler-drills', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return generateFehlerDrillsWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'FehlerDNA drill error');
+  }
+  return data.drills as FehlerDrillItem[];
+}
+
+export async function requestTutorLesson(payload: {
+  context: TutorLessonContext;
+  uiLang: UiLang;
+}): Promise<TutorMiniLesson> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return generateTutorLessonWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/tutor-lesson', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return generateTutorLessonWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Tutor lesson error');
+  }
+  return data.lesson as TutorMiniLesson;
+}
+
+export async function requestTutorChatReply(payload: {
+  context: TutorLessonContext;
+  lesson?: TutorMiniLesson | null;
+  history: TutorChatMessage[];
+  userMessage: string;
+  uiLang: UiLang;
+}): Promise<string> {
+  if (useStandaloneMode || isNativeAndroid()) {
+    const apiKey = getLocalApiKey();
+    if (!apiKey) throw new Error('NO_API_KEY');
+    return replyTutorChatWithGemini({ ...payload, apiKey });
+  }
+  const res = await fetch('/api/exam/tutor-chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    const localKey = getLocalApiKey();
+    if (localKey) return replyTutorChatWithGemini({ ...payload, apiKey: localKey });
+    throw new Error(data.error || 'Tutor chat error');
+  }
+  return String(data.reply || '');
 }

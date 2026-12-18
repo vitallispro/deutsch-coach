@@ -15,6 +15,65 @@ export interface PersonalVocabEntry {
   sourceScenario?: string;
   addedAt: string;
   mastered: boolean;
+  // SM-2 spaced repetition metadata (backward-compatible)
+  sm2Interval?: number; // days
+  sm2Ease?: number; // default 2.5
+  sm2Reps?: number;
+  nextReviewAt?: string;
+  lastReviewedAt?: string;
+}
+
+export type Sm2Quality = 0 | 3 | 4 | 5; // 0=Again, 3=Hard, 4=Good, 5=Easy
+
+export function isVocabDue(entry: PersonalVocabEntry, nowMs = Date.now()): boolean {
+  if (entry.mastered && !entry.nextReviewAt) return false;
+  if (!entry.nextReviewAt) return !entry.mastered;
+  const dueMs = new Date(entry.nextReviewAt).getTime();
+  return !Number.isFinite(dueMs) || dueMs <= nowMs;
+}
+
+export function listDueVocab(entries = listPersonalVocab()): PersonalVocabEntry[] {
+  const now = Date.now();
+  return entries.filter((e) => isVocabDue(e, now));
+}
+
+export function reviewVocabSm2(id: string, quality: Sm2Quality): PersonalVocabEntry[] {
+  const now = Date.now();
+  const next = listPersonalVocab().map((entry) => {
+    if (entry.id !== id) return entry;
+    let reps = entry.sm2Reps ?? 0;
+    let interval = entry.sm2Interval ?? 0;
+    let ease = entry.sm2Ease ?? 2.5;
+
+    if (quality < 3) {
+      reps = 0;
+      interval = 1;
+    } else {
+      if (reps === 0) {
+        interval = quality === 5 ? 3 : 1;
+      } else if (reps === 1) {
+        interval = quality === 3 ? 3 : quality === 5 ? 7 : 6;
+      } else {
+        const factor = quality === 3 ? ease * 0.8 : quality === 5 ? ease * 1.15 : ease;
+        interval = Math.max(1, Math.round(interval * factor));
+      }
+      reps += 1;
+      ease = Math.max(1.3, ease + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)));
+    }
+
+    const nextReviewAt = new Date(now + interval * 86400_000).toISOString();
+    return {
+      ...entry,
+      sm2Reps: reps,
+      sm2Interval: interval,
+      sm2Ease: Number(ease.toFixed(2)),
+      lastReviewedAt: new Date(now).toISOString(),
+      nextReviewAt,
+      mastered: reps >= 3 && interval >= 14,
+    };
+  });
+  saveAllVocab(next);
+  return next;
 }
 
 export function inferVocabKind(entry: Pick<PersonalVocabEntry, 'german' | 'kind'>): VocabKind {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle2, Sparkles, MessageSquareText } from 'lucide-react';
-import type { SavedSession, UiLang } from '../../shared/types.ts';
+import { ArrowLeft, BookOpen, CheckCircle2, GraduationCap, Sparkles, MessageSquareText } from 'lucide-react';
+import type { SavedSession, TutorLessonContext, UiLang } from '../../shared/types.ts';
 import { t } from '../lib/i18n.ts';
 
 interface ReportViewProps {
@@ -8,9 +8,10 @@ interface ReportViewProps {
   session: SavedSession;
   onBack: () => void;
   onAnalyze?: (session: SavedSession) => void;
+  onOpenTutor?: (ctx: TutorLessonContext) => void;
 }
 
-export function ReportView({ uiLang, session, onBack, onAnalyze }: ReportViewProps) {
+export function ReportView({ uiLang, session, onBack, onAnalyze, onOpenTutor }: ReportViewProps) {
   const dict = t(uiLang);
   const [showTranscript, setShowTranscript] = useState(false);
   const report = session.report;
@@ -109,6 +110,25 @@ export function ReportView({ uiLang, session, onBack, onAnalyze }: ReportViewPro
               </p>
               <p className="correction-good">→ {c.betterGerman}</p>
               <p className="correction-exp">{c.explanation}</p>
+              {onOpenTutor && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ marginTop: 8, height: 30, fontSize: 12.5, color: 'var(--accent)', fontWeight: 600 }}
+                  onClick={() =>
+                    onOpenTutor({
+                      topic: c.category || 'Deutsch B1 Grammatik',
+                      category: c.category,
+                      wrongExample: c.whatYouSaid,
+                      correctGerman: c.betterGerman,
+                      explanation: c.explanation,
+                    })
+                  }
+                >
+                  <GraduationCap size={14} />
+                  {uiLang === 'uk' ? 'Розібрати з репетитором' : 'Разобрать с репетитором'}
+                </button>
+              )}
             </div>
           ))
         )}

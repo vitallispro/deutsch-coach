@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
+  GraduationCap,
   History,
   Mic,
   Play,
@@ -12,12 +13,16 @@ import {
   Loader2,
 } from 'lucide-react';
 import type { ArticleNoun } from '../shared/articles.ts';
+import { EXAM_FORMATS } from '../shared/b1Exams.ts';
 import { BUILTIN_SCENARIOS, VOICE_OPTIONS } from '../shared/scenarios.ts';
 import type {
   CefrLevel,
   CoachMode,
+  ExamFormat,
+  FehlerEntry,
   SavedSession,
   TranscriptEntry,
+  TutorLessonContext,
   UiLang,
 } from '../shared/types.ts';
 import {
@@ -41,14 +46,22 @@ import {
   syncVocabFromSessions,
   type PersonalVocabEntry,
 } from './lib/vocabStore.ts';
+import {
+  listDueFehler,
+  listFehlerEntries,
+  mergeFehlerFromCorrections,
+  syncFehlerFromSessions,
+} from './lib/fehlerStore.ts';
 import { ArticleTrainerView } from './components/ArticleTrainerView.tsx';
+import { ExamCenterView } from './components/ExamCenterView.tsx';
+import { GrammarTutorModal } from './components/GrammarTutorModal.tsx';
 import { LiveSessionView } from './components/LiveSessionView.tsx';
 import { ReportView } from './components/ReportView.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
 import { VocabBookView, type VocabPracticeStyle } from './components/VocabBookView.tsx';
 
 type Screen = 'home' | 'live' | 'analyzing' | 'report';
-type HomeTab = 'practice' | 'articles' | 'vocab' | 'history';
+type HomeTab = 'practice' | 'exam' | 'articles' | 'vocab' | 'history';
 
 const LEVELS: CefrLevel[] = ['A1', 'A2', 'B1', 'B2'];
 
@@ -64,12 +77,14 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [sessions, setSessions] = useState<SavedSession[]>([]);
   const [vocabEntries, setVocabEntries] = useState<PersonalVocabEntry[]>(listPersonalVocab());
+  const [fehlerEntries, setFehlerEntries] = useState<FehlerEntry[]>(listFehlerEntries());
   const [activeReportSession, setActiveReportSession] = useState<SavedSession | null>(null);
   const [resumeSession, setResumeSession] = useState<SavedSession | null>(null);
   const [liveSessionKey, setLiveSessionKey] = useState(0);
   const [handoffSummary, setHandoffSummary] = useState<string | undefined>(undefined);
   const [initialEchoDrill, setInitialEchoDrill] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [tutorContext, setTutorContext] = useState<TutorLessonContext | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const dict = t(uiLang);
@@ -81,6 +96,7 @@ export default function App() {
     setHealth(h);
     setSessions(list);
     setVocabEntries(syncVocabFromSessions(list));
+    setFehlerEntries(syncFehlerFromSessions(list));
   };
 
   useEffect(() => {
@@ -193,6 +209,9 @@ export default function App() {
       if (session.report?.vocabulary?.length) {
         setVocabEntries(mergeVocabFromSession(session.report.vocabulary, session.scenarioTitle));
       }
+      if (session.report?.corrections?.length) {
+        setFehlerEntries(mergeFehlerFromCorrections(session.report.corrections, session.scenarioTitle));
+      }
       setScreen('report');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Analysis failed';
@@ -273,6 +292,46 @@ export default function App() {
       );
     }
 
+    if (health && !health.hasApiKey) {
+      setShowSettings(true);
+      return;
+    }
+    setScreen('live');
+  };
+
+  const handleStartOralExam = (format: ExamFormat) => {
+    const targetScenarioId = EXAM_FORMATS[format].sprechenScenarioId;
+    setReviewError(null);
+    setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
+    setLevel('B1');
+    setScenarioId(targetScenarioId);
+    setCustomTopic('');
+    setLiveSessionKey((k) => k + 1);
+    if (health && !health.hasApiKey) {
+      setShowSettings(true);
+      return;
+    }
+    setScreen('live');
+  };
+
+  const handlePracticeFehlerByVoice = (entries: FehlerEntry[]) => {
+    const summaryList = entries
+      .map((f) => `[${f.category}] "${f.wrongExample}" -> "${f.correctGerman}"`)
+      .join('; ');
+    setReviewError(null);
+    setResumeSession(null);
+    setHandoffSummary(undefined);
+    setInitialEchoDrill(false);
+    setLevel('B1');
+    setScenarioId('custom');
+    setCustomTopic(
+      uiLang === 'uk'
+        ? `FehlerDNA голосовий дріл на мої реальні помилки: ${summaryList}. Створюй нові живі німецькі ситуації та речення, де я маю правильно вжити ці конструкції, без підказок наперед — виправляй мʼяко і давай ще один схожий приклад.`
+        : `FehlerDNA голосовой дрилл на мои реальные ошибки: ${summaryList}. Создавай новые живые немецкие ситуации и предложения, где я должен правильно употребить эти конструкции, без подсказок заранее — исправляй мягко и давай ещё один похожий пример.`,
+    );
+    setLiveSessionKey((k) => k + 1);
     if (health && !health.hasApiKey) {
       setShowSettings(true);
       return;
@@ -365,6 +424,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={`nav-tab ${homeTab === 'exam' ? 'active' : ''}`}
+                onClick={() => setHomeTab('exam')}
+              >
+                <GraduationCap size={15} />
+                {dict.navExam}
+                {listDueFehler(fehlerEntries).length > 0
+                  ? ` (${listDueFehler(fehlerEntries).length})`
+                  : ''}
+              </button>
+              <button
+                type="button"
                 className={`nav-tab ${homeTab === 'articles' ? 'active' : ''}`}
                 onClick={() => setHomeTab('articles')}
               >
@@ -389,7 +459,17 @@ export default function App() {
               </button>
             </div>
 
-            {homeTab === 'articles' ? (
+            {homeTab === 'exam' ? (
+              <ExamCenterView
+                uiLang={uiLang}
+                fehlerEntries={fehlerEntries}
+                onFehlerChange={setFehlerEntries}
+                onStartOralExam={handleStartOralExam}
+                onPracticeFehlerByVoice={handlePracticeFehlerByVoice}
+                onOpenTutor={(ctx) => setTutorContext(ctx)}
+                onMissingApiKey={() => setShowSettings(true)}
+              />
+            ) : homeTab === 'articles' ? (
               <ArticleTrainerView
                 uiLang={uiLang}
                 vocabEntries={vocabEntries}
@@ -628,9 +708,19 @@ export default function App() {
             session={activeReportSession}
             onBack={() => setScreen('home')}
             onAnalyze={(s) => void handleAnalyzeExistingSession(s)}
+            onOpenTutor={(ctx) => setTutorContext(ctx)}
           />
         )}
       </main>
+
+      {tutorContext && (
+        <GrammarTutorModal
+          uiLang={uiLang}
+          context={tutorContext}
+          onClose={() => setTutorContext(null)}
+          onMissingApiKey={() => setShowSettings(true)}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal

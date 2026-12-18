@@ -173,6 +173,63 @@ export const BUILTIN_SCENARIOS: Scenario[] = [
     ],
   },
   {
+    id: 'exam-telc-b1',
+    icon: '🎓',
+    title: { uk: 'Іспит telc B1: Sprechen', ru: 'Экзамен telc B1: Sprechen' },
+    subtitle: {
+      uk: 'Повна симуляція усного telc B1: Teil 1 (знайомство), Teil 2 (обговорення теми), Teil 3 (спільне планування)',
+      ru: 'Полная симуляция устного telc B1: Teil 1 (знакомство), Teil 2 (обсуждение темы), Teil 3 (совместное планирование)',
+    },
+    coachRoleDe: 'telc Deutsch B1 Prüfer/in und Gesprächspartner/in',
+    settingPrompt:
+      'Official telc Deutsch B1 oral exam (Mündliche Prüfung) simulator. Guide the learner step-by-step through all 3 parts: Teil 1 (Kontaktaufnahme — name, hometown, hobbies, job, German learning; 3 min), Teil 2 (Über ein Thema sprechen — introduce a short everyday statement like "Wohnen in der Stadt vs. auf dem Land" or "Reisen" and ask for their opinion and experience; 6 min), Teil 3 (Gemeinsam etwas planen — e.g. organizing an Abschiedsparty or Wochenendausflug together with Wann, Wo, Essen/Trinken, Kosten; 6 min). Act strictly like a friendly but realistic telc examiner/partner. Do NOT over-explain during the exam unless asked; keep the exam flow natural and announce when moving from Teil 1 to Teil 2 and Teil 3.',
+    openingDe:
+      'Guten Tag und herzlich willkommen zur mündlichen Prüfung telc Deutsch B1! Beginnen wir mit Teil eins, der Kontaktaufnahme. Erzählen Sie mir bitte kurz etwas über sich: Woher kommen Sie, was machen Sie beruflich und wie lernen Sie Deutsch?',
+    suggestedLevel: 'B1',
+    tags: [
+      { uk: 'telc B1', ru: 'telc B1' },
+      { uk: 'Усний іспит', ru: 'Устный экзамен' },
+    ],
+  },
+  {
+    id: 'exam-goethe-b1',
+    icon: '🏛️',
+    title: { uk: 'Іспит Goethe B1: Sprechen', ru: 'Экзамен Goethe B1: Sprechen' },
+    subtitle: {
+      uk: 'Goethe-Zertifikat B1: Teil 1 (спільне планування), Teil 2 (презентація теми), Teil 3 (питання до презентації)',
+      ru: 'Goethe-Zertifikat B1: Teil 1 (совместное планирование), Teil 2 (презентация темы), Teil 3 (вопросы к презентации)',
+    },
+    coachRoleDe: 'Goethe-Institut B1 Prüfer/in und Gesprächspartner/in',
+    settingPrompt:
+      'Official Goethe-Zertifikat B1 Sprechen exam simulator. Run all 3 parts in order: Teil 1 (Gemeinsam etwas planen — propose a realistic task like visiting a sick friend in the hospital or planning a weekend trip, negotiate Wann, Wie hinkommen, Geschenk/Aktivität, Kosten), Teil 2 (Ein Thema präsentieren — give the learner a B1 topic such as "Brauchen Kinder ein eigenes Smartphone?" or "Einkaufen im Internet" and let them present personal experience, situation in their home country, pros/cons, and conclusion), Teil 3 (Über ein Thema sprechen — ask 2 realistic follow-up questions about their presentation and react to their answers). Announce transitions clearly.',
+    openingDe:
+      'Herzlich willkommen zur Prüfung Goethe-Zertifikat B1, Modul Sprechen! Wir starten mit Teil eins: Gemeinsam etwas planen. Ein gemeinsamer Freund liegt im Krankenhaus und wir möchten ihn am Wochenende besuchen. Wann hast du Zeit und was könnten wir mitbringen?',
+    suggestedLevel: 'B1',
+    tags: [
+      { uk: 'Goethe B1', ru: 'Goethe B1' },
+      { uk: 'Усний іспит', ru: 'Устный экзамен' },
+    ],
+  },
+  {
+    id: 'exam-dtz-b1',
+    icon: '🇩🇪',
+    title: { uk: 'Іспит DTZ B1: Sprechen', ru: 'Экзамен DTZ B1: Sprechen' },
+    subtitle: {
+      uk: 'DTZ (інтеграційний): Teil 1 (про себе), Teil 2 (опис ситуації/фото), Teil 3 (спільне планування)',
+      ru: 'DTZ (интеграционный): Teil 1 (о себе), Teil 2 (описание ситуации/фото), Teil 3 (совместное планирование)',
+    },
+    coachRoleDe: 'DTZ (Deutsch-Test für Zuwanderer) Prüfer/in',
+    settingPrompt:
+      'Official DTZ (Deutsch-Test für Zuwanderer) B1 oral exam simulator. Run all 3 parts: Teil 1 (Sich vorstellen — Name, Alter, Land, Wohnort, Sprachen, Beruf, Hobbys + 2 follow-up questions from examiner), Teil 2 (Über Erfahrungen sprechen / Bildbeschreibung — describe an everyday scene in Germany such as a family shopping at a supermarket or people working in an office, ask the learner to react, share their own experience and compare with their home country), Teil 3 (Gemeinsam etwas planen — plan a neighborhood party or Kursfest together: Termin, Ort, Essen, Aufgaben). Keep tone warm, clear, and authentic to DTZ B1.',
+    openingDe:
+      'Guten Tag und willkommen zum Deutsch-Test für Zuwanderer! Wir beginnen mit Teil eins: Bitte stellen Sie sich kurz vor — wer sind Sie, wo wohnen Sie, was machen Sie beruflich und was machen Sie gern in Ihrer Freizeit?',
+    suggestedLevel: 'B1',
+    tags: [
+      { uk: 'DTZ B1', ru: 'DTZ B1' },
+      { uk: 'Усний іспит', ru: 'Устный экзамен' },
+    ],
+  },
+  {
     id: 'custom',
     icon: '✨',
     title: { uk: 'Власна тема', ru: 'Своя тема' },
