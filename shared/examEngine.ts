@@ -422,30 +422,69 @@ Write your helpful tutor reply directly (plain readable text, short paragraphs o
   throw lastError instanceof Error ? lastError : new Error('Tutor chat failed.');
 }
 
+function extractAudioBlock(node: unknown): { data: string; mimeType: string } | null {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = extractAudioBlock(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  const rec = node as Record<string, unknown>;
+  if (rec.type === 'audio' && typeof rec.data === 'string' && rec.data.length > 100) {
+    return {
+      data: rec.data,
+      mimeType: typeof rec.mime_type === 'string' && rec.mime_type ? rec.mime_type : 'audio/mp3',
+    };
+  }
+  if (
+    rec.output_audio &&
+    typeof rec.output_audio === 'object' &&
+    typeof (rec.output_audio as Record<string, unknown>).data === 'string'
+  ) {
+    const oa = rec.output_audio as Record<string, unknown>;
+    return {
+      data: oa.data as string,
+      mimeType: typeof oa.mime_type === 'string' && oa.mime_type ? oa.mime_type : 'audio/mp3',
+    };
+  }
+  for (const key of ['steps', 'outputs', 'content', 'parts']) {
+    if (key in rec) {
+      const found = extractAudioBlock(rec[key]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 export async function synthesizeHoerenAudioWithGemini(params: {
   apiKey: string;
   speakerAName: string;
   speakerBName: string;
   dialogue: HoerenDialogueTurn[];
-}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string } | null> {
+}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string; error?: string } | null> {
   // Put fast low-latency lite TTS first, studio flash TTS as fallback
   const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  const spkA = 'SpeakerA';
+  const spkB = 'SpeakerB';
   const contentItems = params.dialogue.map((turn) => ({
     type: 'text',
     text: turn.textDe,
     annotations: [
       {
         type: 'speech_metadata',
-        speaker: turn.speaker === 'A' ? params.speakerAName : params.speakerBName,
+        speaker: turn.speaker === 'A' ? spkA : spkB,
         style: turn.style || 'clear natural German B1 speaker',
       },
     ],
   }));
 
+  let lastReason = '';
   for (const ttsModel of ttsModels) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
       const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
@@ -461,12 +500,16 @@ export async function synthesizeHoerenAudioWithGemini(params: {
               content: contentItems,
             },
           ],
-          response_format: { type: 'audio' },
+          response_format: {
+            type: 'audio',
+            mime_type: 'audio/mp3',
+            delivery: 'inline',
+          },
           generation_config: {
             speech_config: {
               speakers: [
-                { speaker: params.speakerAName, voice: 'Kore' },
-                { speaker: params.speakerBName, voice: 'Puck' },
+                { speaker: spkA, voice: 'Kore' },
+                { speaker: spkB, voice: 'Puck' },
               ],
             },
           },
@@ -474,34 +517,29 @@ export async function synthesizeHoerenAudioWithGemini(params: {
       }).finally(() => clearTimeout(timeoutId));
 
       if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        lastReason = `${ttsModel} HTTP ${res.status}: ${errText.slice(0, 140)}`;
+        console.warn('[Hoeren TTS error]', lastReason);
         continue;
       }
 
-      const data = (await res.json()) as {
-        output_audio?: { data?: string; mime_type?: string };
-        outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
-      };
-
-      const audioData =
-        data.output_audio?.data ||
-        data.outputs?.find((o) => o.type === 'audio' && o.data)?.data;
-      const mimeType =
-        data.output_audio?.mime_type ||
-        data.outputs?.find((o) => o.type === 'audio' && o.mime_type)?.mime_type ||
-        'audio/wav';
-
-      if (audioData) {
+      const data = (await res.json()) as unknown;
+      const extracted = extractAudioBlock(data);
+      if (extracted) {
         return {
-          audioBase64: audioData,
-          audioMimeType: mimeType,
+          audioBase64: extracted.data,
+          audioMimeType: extracted.mimeType,
           ttsModelUsed: ttsModel,
         };
       }
-    } catch {
-      // timeout or network error -> try next fallback TTS model
+      lastReason = `${ttsModel}: response contained no inline audio block`;
+      console.warn('[Hoeren TTS empty]', lastReason);
+    } catch (err) {
+      lastReason = `${ttsModel}: ${err instanceof Error ? err.message : String(err)}`;
+      console.warn('[Hoeren TTS exception]', lastReason);
     }
   }
-  return null;
+  return lastReason ? { audioBase64: '', audioMimeType: '', ttsModelUsed: '', error: lastReason } : null;
 }
 
 export async function generateHoerenScriptWithGemini(params: {

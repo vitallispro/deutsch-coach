@@ -465,7 +465,7 @@ export async function requestHoerenAudio(payload: {
   speakerAName: string;
   speakerBName: string;
   dialogue: HoerenDialogueTurn[];
-}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string } | null> {
+}): Promise<{ audioBase64: string; audioMimeType: string; ttsModelUsed: string; error?: string } | null> {
   if (useStandaloneMode || isNativeAndroid()) {
     const apiKey = getLocalApiKey();
     if (!apiKey) throw new Error('NO_API_KEY');
@@ -486,5 +486,6 @@ export async function requestHoerenAudio(payload: {
     audioBase64: string;
     audioMimeType: string;
     ttsModelUsed: string;
+    error?: string;
   } | null;
 }

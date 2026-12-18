@@ -107,6 +107,7 @@ export function ExamCenterView({
   // Hören (2-speaker Gemini 3.8 Flash TTS) state
   const [hoerenLoading, setHoerenLoading] = useState(false);
   const [hoerenAudioLoading, setHoerenAudioLoading] = useState(false);
+  const [hoerenAudioError, setHoerenAudioError] = useState<string | null>(null);
   const [hoerenTest, setHoerenTest] = useState<GeneratedHoerenTest | null>(null);
   const [hoerenAnswers, setHoerenAnswers] = useState<Record<string, number>>({});
   const [hoerenSubmitted, setHoerenSubmitted] = useState(false);
@@ -171,6 +172,7 @@ export function ExamCenterView({
     setErrorMsg(null);
     setHoerenLoading(true);
     setHoerenAudioLoading(false);
+    setHoerenAudioError(null);
     setHoerenSubmitted(false);
     setHoerenAnswers({});
     setShowHoerenTranscript(false);
@@ -180,14 +182,14 @@ export function ExamCenterView({
       setHoerenTest(scriptTest);
       setHoerenLoading(false);
 
-      // Stage 2: synthesize 2-speaker German audio in background with 25s timeout
+      // Stage 2: synthesize 2-speaker German audio in background
       setHoerenAudioLoading(true);
       const audio = await requestHoerenAudio({
         speakerAName: scriptTest.speakerAName,
         speakerBName: scriptTest.speakerBName,
         dialogue: scriptTest.dialogue,
       });
-      if (audio) {
+      if (audio?.audioBase64) {
         setHoerenTest((prev) =>
           prev && prev.id === scriptTest.id
             ? {
@@ -198,6 +200,8 @@ export function ExamCenterView({
               }
             : prev,
         );
+      } else if (audio?.error) {
+        setHoerenAudioError(audio.error);
       }
     } catch (err) {
       handleError(err);
@@ -592,7 +596,13 @@ export function ExamCenterView({
                     </div>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div>
+                    {hoerenAudioError && (
+                      <div style={{ fontSize: 12, color: 'var(--amber)', marginBottom: 8 }}>
+                        Gemini TTS: {hoerenAudioError}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="pill-btn active"
@@ -618,6 +628,7 @@ export function ExamCenterView({
                           ? 'Показати транскрипт'
                           : 'Показать транскрипт'}
                     </button>
+                    </div>
                   </div>
                 )}
 
